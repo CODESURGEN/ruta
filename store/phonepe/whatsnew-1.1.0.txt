@@ -1,0 +1,4 @@
+New: TVS iQube preview (experimental, off by default). Turn it on in More › Experimental. Shows charge, range and odometer, and sends calls, messages and music to the iQube display; handlebar buttons work. Not yet tested on a real iQube, and directions are not sent to it yet. Reports welcome.
+Vida: switching scooters during an auto-connect no longer cancels the new connection.
+Safer: other apps can no longer start demo mode or test tools.
+No new permissions.
