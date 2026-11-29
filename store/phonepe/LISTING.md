@@ -14,7 +14,7 @@ Live battery, rides and Maps directions on your Vida scooter's display.
 
 ## 3 · Full description
 Unofficial, open-source companion for Hero Vida electric scooters. Not affiliated with or endorsed by
-Hero MotoCorp Ltd. or Vida; those names are used only to describe compatibility.
+Hero MotoCorp Ltd., Vida or TVS Motor Company Ltd.; those names are used only to describe compatibility.
 
 Ruta connects to your scooter over Bluetooth and shows what matters, in big numbers:
 
@@ -35,9 +35,17 @@ Ruta connects to your scooter over Bluetooth and shows what matters, in big numb
 Privacy: your data stays on your phone. No account, no ads, no analytics, no Ruta server; place names come from Android's Geocoder.
 
 Works with Hero Vida scooters that have the Bluetooth telematics unit (tested on VX2). Android 11+.
+TVS iQube (experimental preview, off by default): turn on More › Experimental › TVS iQube support. Not yet
+tested on a real iQube; directions are not sent to it yet.
 To see directions on the scooter: long-press the toggle button › Menu › Display › Widgets › Navigation › On.
 
 Source code (Apache-2.0): https://github.com/CODESURGEN/ruta
+
+## 3a · What's new in 1.1.0 (≤ 500 chars, paste as release notes)
+New: TVS iQube preview (experimental, off by default). Turn it on in More › Experimental. Shows charge, range and odometer, and sends calls, messages and music to the iQube display; handlebar buttons work. Not yet tested on a real iQube, and directions are not sent to it yet. Reports welcome.
+Vida: switching scooters during an auto-connect no longer cancels the new connection.
+Safer: other apps can no longer start demo mode or test tools.
+No new permissions.
 
 ## 4 · Support & website
 - Website: https://github.com/CODESURGEN/ruta
@@ -70,6 +78,8 @@ or at the first scooter connection; phone, call and notification access only whe
 - No scooter needed: on the welcome screen tap "Explore demo" (or More › Diagnostics › Demo mode). Demo mode
   shows every screen with synthetic data and never uses Bluetooth.
 - The app opens and runs with optional permissions denied; each feature explains what it needs.
+- 1.1.0 adds an experimental TVS iQube preview behind More › Experimental › TVS iQube support (off by
+  default). It uses the same permissions as 1.0.2; nothing new is requested.
 - Open source: https://github.com/CODESURGEN/ruta. No ads, analytics or accounts; its only network use is Android's Geocoder.
 - Signing certificate SHA-256: CE:53:91:68:9D:03:E0:54:31:AE:4E:B1:A7:E7:82:7D:B1:2C:D3:CD:2C:3A:63:A5:11:76:7E:06:63:0E:BE:D3
 

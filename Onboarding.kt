@@ -206,7 +206,7 @@ class OnboardingFlow(
             OnboardingStep.CONNECTING -> { cancelConnecting(); return true }
             else -> {}
         }
-        val previous = OnboardingPlan.back(step, addOnly, bonded())
+        val previous = OnboardingPlan.back(step, addOnly, skipsPin())
         if (previous == null) {
             if (addOnly) { cancelFlow(); return true }
             return false
@@ -253,6 +253,7 @@ class OnboardingFlow(
     private fun tick() {
         if (finished) return
         when (step) {
+            OnboardingStep.WELCOME -> welcome.refresh()
             OnboardingStep.PERMISSIONS -> { permissions.refresh(); updateChrome() }
             OnboardingStep.FIND -> find.poll()
             OnboardingStep.CONNECTING -> watchLink()
@@ -262,7 +263,11 @@ class OnboardingFlow(
 
     // ================================================================== navigation
 
-    private fun bonded(): Boolean = selected?.bonded == true
+    /** The selected scooter's brand (Hero Vida before one is picked). */
+    private fun profile(): BrandProfile = BrandRegistry.of(selected?.brand ?: Brand.HERO_VIDA)
+
+    /** No PIN step: Android is paired with the selected scooter, or its brand pairs without a PIN (critic 1). */
+    private fun skipsPin(): Boolean = selected?.let { CapsUi.skipsPin(profile(), it.bonded) } == true
 
     private fun page(s: OnboardingStep): Page = when (s) {
         OnboardingStep.WELCOME -> welcome
@@ -274,7 +279,7 @@ class OnboardingFlow(
     }
 
     private fun advance() {
-        var next = OnboardingPlan.next(step, addOnly, bonded())
+        var next = OnboardingPlan.next(step, addOnly, skipsPin())
         if (next == OnboardingStep.PERMISSIONS && allGranted()) next = OnboardingStep.FIND
         go(next, forward = true)
     }
@@ -327,10 +332,10 @@ class OnboardingFlow(
 
     private fun updateChrome(animate: Boolean = true) {
         if (finished) return
-        val (index, count) = OnboardingPlan.position(step, addOnly, bonded())
+        val (index, count) = OnboardingPlan.position(step, addOnly, skipsPin())
         dots.set(index, count, animate && root.isAttachedToWindow)
         dots.visibility = if (step == OnboardingStep.WELCOME) View.INVISIBLE else View.VISIBLE
-        val canGoBack = step != OnboardingStep.DONE && (OnboardingPlan.back(step, addOnly, bonded()) != null || addOnly || step == OnboardingStep.CONNECTING)
+        val canGoBack = step != OnboardingStep.DONE && (OnboardingPlan.back(step, addOnly, skipsPin()) != null || addOnly || step == OnboardingStep.CONNECTING)
         back.visibility = if (canGoBack && step != OnboardingStep.WELCOME) View.VISIBLE else View.INVISIBLE
         if (addOnly && step == OnboardingStep.FIND) back.setIcon("close", "Close") else back.setIcon("arrow_back", "Back")
         help.visibility = if (step == OnboardingStep.FIND || step == OnboardingStep.PIN) View.VISIBLE else View.INVISIBLE
@@ -592,12 +597,17 @@ class OnboardingFlow(
         connectRequested = false
         attemptAt = Ui.uptimeMs()
         val existing = Scooters.find(app, mac)
-        val nickname = PairingRules.nickname(pinPageNickname().ifBlank { existing?.nickname.orEmpty() })
-        val pin = if (candidate.bonded) null else pinPage.pin.takeIf { PairingRules.isValidPin(it) }
+        val typed = PairingRules.nickname(pinPageNickname().ifBlank { existing?.nickname.orEmpty() })
+        // A new row never repeats a saved nickname (e.g. an iQube added again after its address changed).
+        val nickname = if (existing != null) typed
+            else PairingRules.uniqueNickname(typed, runCatching { Scooters.all(app) }.getOrDefault(emptyList()).map { it.nickname })
+        val pin = if (skipsPin()) null else pinPage.pin.takeIf { PairingRules.isValidPin(it) }
         connecting.showWaiting(nickname, candidate.name)
+        // A brand that pairs without a PIN takes one phone app at a time (iQube, spec S8): "Close TVS Connect first".
+        if (profile().pairing is PairingMethod.Open) connecting.setDetail(profile().copy.closeOfficialApp + ".")
         updateChrome()
         scope.launch {
-            val scooter = SavedScooter(mac, candidate.name, nickname, hasPin = pin != null || existing?.hasPin == true)
+            val scooter = SavedScooter(mac, candidate.name, nickname, hasPin = pin != null || existing?.hasPin == true, brand = candidate.brand)
             val sealed = withContext(Dispatchers.IO) { runCatching { Scooters.save(app, scooter, pin) }.getOrDefault(false) }
             if (token != attempt || finished || step != OnboardingStep.CONNECTING) return@launch
             // The PIN could not be stored (Keystore failure): pairing is not answered for the rider,
@@ -662,7 +672,8 @@ class OnboardingFlow(
         val line = when (reason) {
             Failure.BLUETOOTH_OFF, Failure.NO_ACCESS -> null
             Failure.TIMEOUT -> "Keep it on and nearby"
-            Failure.LINK -> pairing?.let { PairingRules.failureHint(it, name) } ?: "Keep it on and close the official app"
+            Failure.LINK -> pairing?.let { PairingRules.failureHint(it, name) }
+                ?: if (profile().pairing is PairingMethod.Open) "Keep it on. ${profile().copy.closeOfficialApp}" else "Keep it on and close the official app"
             Failure.BOND -> PairingRules.failureHint(PairingFailure.STALE_BOND, name)
         }
         connecting.showFailure(reason, title, line)
@@ -682,7 +693,7 @@ class OnboardingFlow(
         if (connectRequested && host.linkPhase != LinkPhase.READY) host.cancelConnect()
         connectRequested = false
         failure = null
-        val previous = OnboardingPlan.back(OnboardingStep.CONNECTING, addOnly, bonded()) ?: OnboardingStep.FIND
+        val previous = OnboardingPlan.back(OnboardingStep.CONNECTING, addOnly, skipsPin()) ?: OnboardingStep.FIND
         if (previous == OnboardingStep.FIND) revertAdded()
         go(previous, forward = false)
     }
@@ -721,8 +732,11 @@ class OnboardingFlow(
 
     // ================================================================== directions on the scooter (T2)
 
-    /** The TFT's Navigation widget hasn't been confirmed yet (Navigate keeps offering it until it is). */
-    private fun directionsPending(): Boolean = !DisplaySetup.isDone(app)
+    /**
+     * The TFT's Navigation widget hasn't been confirmed yet (Navigate keeps offering it until it is).
+     * Only for a display that has such a setup ([Capabilities.displaySetupSteps]).
+     */
+    private fun directionsPending(): Boolean = profile().caps.displaySetupSteps.isNotEmpty() && !DisplaySetup.isDone(app)
 
     /** DONE → the optional setup page (same step, so the dots and back behave as on DONE). */
     private fun showDirections() {
@@ -792,8 +806,11 @@ class OnboardingFlow(
         val group = ListGroup(ctx)
         group.addView(ListItem(ctx, "Switch it on", "Ignition on, phone close by", "power_settings_new"))
         group.addView(ListItem(ctx, "Close the official app", "It can hold the connection", "bluetooth_disabled"))
-        group.addView(ListItem(ctx, "Find the PIN", "Your PIN is on the official Vida app's home screen (\"USE PIN\") while Bluetooth is disconnected.", "key"))
-        group.addView(ListItem(ctx, "Stays on this phone", "Encrypted, never shared", "lock"))
+        // PIN rows only for a brand that pairs with one; the words come from its profile.
+        profile().copy.pinHelp?.let { help ->
+            group.addView(ListItem(ctx, "Find the PIN", help, "key"))
+            group.addView(ListItem(ctx, "Stays on this phone", "Encrypted, never shared", "lock"))
+        }
         host.showSheet(group, "Pairing help")
     }
 
@@ -899,7 +916,7 @@ class OnboardingFlow(
         open fun refresh() {}
     }
 
-    private inner class WelcomePage : Page("Ruta", "Range, rides and directions for your Hero Vida.") {
+    private inner class WelcomePage : Page("Ruta", CapsUi.welcomeLine(host.experimentalOn)) {
         // B2: the same mark as the launcher icon (electric moped on the lime cookie badge).
         private val mark = BrandMark(ctx, 96)
 
@@ -918,6 +935,12 @@ class OnboardingFlow(
         }
 
         override fun enter(animate: Boolean) { mark.post { mark.settle() } } // Runs once attached.
+
+        /** The line names the brands once Experimental is on (also when the QA simulator starts while Welcome shows). */
+        override fun refresh() {
+            val text = CapsUi.welcomeLine(host.experimentalOn)
+            if (line.text.toString() != text) setLine(text)
+        }
     }
 
     private inner class PermissionsPage : Page("Allow access", "Only what your rides need.") {
@@ -968,7 +991,7 @@ class OnboardingFlow(
     }
 
     private inner class FindPage : Page("Find your scooter", "Switch it on and keep it close.") {
-        val scanner = ScooterScanner(ctx) { list -> onResults(list) }.apply { onStateChange = { refresh() } }
+        val scanner = ScooterScanner(ctx) { list -> onResults(list) }.apply { onStateChange = { refresh() }; experimentalOn = { host.experimentalOn } }
         private val list = ListGroup(ctx)
         private val rows = LinkedHashMap<String, CandidateRow>()
         private val skeleton = LinearLayout(ctx).apply {
@@ -1069,6 +1092,12 @@ class OnboardingFlow(
                 } else row.update(c)
             }
             if (added.isNotEmpty()) stagger(added)
+            // A finished scan drops rows it no longer heard (old addresses of a scooter that re-advertised), except the pick.
+            if (!scanner.scanning) {
+                val heard = found.mapNotNull { PairingRules.normalizeMac(it.mac) }.toSet()
+                val pick = selected?.mac?.let { PairingRules.normalizeMac(it) }
+                rows.keys.filter { it !in heard && it != pick }.forEach { mac -> rows.remove(mac)?.let(list::removeView) }
+            }
             val current = selected
             if (current != null) rows[PairingRules.normalizeMac(current.mac)]?.let { selected = it.candidate }
             if (selected == null && rows.size == 1) { selected = rows.values.first().candidate; markSelection() }
@@ -1128,8 +1157,13 @@ class OnboardingFlow(
     }
 
     /** One scooter on the Find step: tap to select (leading check, tonal container). */
-    private inner class CandidateRow(var candidate: ScanCandidate) : ListItem(ctx, candidate.name.ifBlank { "Hero scooter" }, null, "electric_moped") {
+    private inner class CandidateRow(var candidate: ScanCandidate) : ListItem(ctx, candidate.name.ifBlank { CapsUi.unnamed(candidate.brand) }, null, "electric_moped") {
         private val bars = SignalBarsView(ctx)
+        /**
+         * Text brand chip ("Vida", "iQube · Preview", "TVS (unverified)"): no logos. Only when it
+         * tells the rider something (CapsUi.showsBrandChip); a Vida row with Experimental off is unchanged.
+         */
+        private val brandChip = if (CapsUi.showsBrandChip(candidate.brand, host.experimentalOn)) ctx.statusChip(candidate.chip) else null
 
         var picked = false
             set(value) {
@@ -1142,6 +1176,8 @@ class OnboardingFlow(
 
         init {
             setTrailing(bars)
+            // Under the name, not beside it: "TVS (unverified)" next to the bars left "TVSiQUBESIM00" two lines.
+            setFooter(brandChip)
             setOnClick { pick(candidate) }
             update(candidate)
             picked = selected?.mac?.equals(candidate.mac, ignoreCase = true) == true
@@ -1156,7 +1192,9 @@ class OnboardingFlow(
 
         fun update(next: ScanCandidate) {
             candidate = next
-            setHeadline(next.name.ifBlank { "Hero scooter" })
+            val unnamed = CapsUi.unnamed(next.brand)
+            setHeadline(next.name.ifBlank { unnamed })
+            brandChip?.setText(next.chip)
             val saved = Scooters.find(app, next.mac) != null
             setSupporting(when {
                 saved -> "Saved"
@@ -1166,7 +1204,7 @@ class OnboardingFlow(
             bars.level = next.bars
             bars.visible(next.bars > 0)
             showLeading()
-            val spoken = listOf(next.name.ifBlank { "Hero scooter" }, if (next.bonded) "paired" else "not paired", PairingRules.signalWord(next.bars))
+            val spoken = listOfNotNull(next.name.ifBlank { unnamed }, brandChip?.let { next.chip }, if (next.bonded) "paired" else "not paired", PairingRules.signalWord(next.bars))
             contentDescription = spoken.joinToString(", ")
         }
 

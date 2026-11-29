@@ -73,47 +73,6 @@ data class Volume(val current: Int = 0, val max: Int = 0, val muted: Boolean = f
     val level: Int get() = if (muted) 0 else MusicInfo.volumeLevel(current, max)
 }
 
-enum class CallPhase { IDLE, RINGING, ACTIVE, ENDED }
-
-/**
- * The phone call as Android reports it (TelephonyManager states, so dialing and talking are both
- * ACTIVE: Android tells apps only "off hook"). Times are elapsedRealtime ms.
- */
-data class CallState(
-    val phase: CallPhase = CallPhase.IDLE,
-    /** Went off-hook without ringing first. */
-    val outgoing: Boolean = false,
-    val number: String? = null,
-    val name: String? = null,
-    val startedAt: Long = 0L,
-    /** When it went off-hook; 0 while ringing. */
-    val connectedAt: Long = 0L,
-    val endedAt: Long = 0L
-) {
-    val inCall: Boolean get() = phase == CallPhase.RINGING || phase == CallPhase.ACTIVE
-
-    /** Contact name when resolved, else the number, else null (private/unknown or no permission). */
-    val display: String? get() = name?.takeIf { it.isNotBlank() } ?: number
-
-    fun durationS(now: Long = SystemClock.elapsedRealtime()): Int = when {
-        connectedAt == 0L -> 0
-        phase == CallPhase.ENDED -> ((endedAt - connectedAt) / 1000).toInt().coerceAtLeast(0)
-        else -> ((now - connectedAt) / 1000).toInt().coerceAtLeast(0)
-    }
-
-    /**
-     * What 0x0301 reports: an outgoing call shows
-     * OUTGOING for its first tick, then ACTIVE with the time since dialing (Android cannot tell
-     * when the other side answers); ENDED is held ~2 s by [PhoneBridge], then NONE.
-     */
-    fun tcuState(now: Long = SystemClock.elapsedRealtime()): TcuCallState = when (phase) {
-        CallPhase.IDLE -> TcuCallState.NONE
-        CallPhase.RINGING -> TcuCallState.INCOMING
-        CallPhase.ENDED -> TcuCallState.ENDED
-        CallPhase.ACTIVE -> if (outgoing && now - connectedAt < PhoneBridge.OUTGOING_HOLD_MS) TcuCallState.OUTGOING else TcuCallState.ACTIVE
-    }
-}
-
 /** From active notifications seen by the listener; [available] is false without notification access. */
 data class Counts(val missedCalls: Int = 0, val unreadMessages: Int = 0, val available: Boolean = false)
 
@@ -164,7 +123,7 @@ object PhoneBridge {
     /** ENDED drops to NONE after 2 s. */
     const val ENDED_HOLD_MS = 2_000L
     /** Outgoing calls report OUTGOING for one 1 Hz tick, then ACTIVE (see [CallState.tcuState]). */
-    const val OUTGOING_HOLD_MS = 1_500L
+    const val OUTGOING_HOLD_MS = CallState.OUTGOING_HOLD_MS
     private const val MAINTENANCE_MS = 3_000L
     private const val NUMBER_MATCH_MS = 3_000L
 
@@ -455,7 +414,7 @@ object PhoneBridge {
             log("Call: " + (event ?: when (next.phase) {
                 CallPhase.RINGING -> "incoming ${next.display ?: "(number hidden)"}"
                 CallPhase.ACTIVE -> if (previous.phase == CallPhase.RINGING) "answered" else if (next.outgoing) "outgoing ${next.display ?: "(number hidden)"}" else "in progress"
-                CallPhase.ENDED -> "ended after ${next.durationS()} s"
+                CallPhase.ENDED -> "ended after ${next.durationS(SystemClock.elapsedRealtime())} s"
                 CallPhase.IDLE -> "idle"
             }))
             endedTimer?.let(Ui::cancel); endedTimer = null

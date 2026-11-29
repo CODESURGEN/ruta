@@ -35,10 +35,14 @@ calls on the scooter's own display. Everything stays on your phone: no account, 
 - 🔐 **Saved scooters.** Several scooters, each with its own PIN, stored encrypted on the phone.
 - 🎨 **Material 3 Expressive.** Dynamic colour, big glanceable numbers, dark theme.
 - 🧪 **Demo mode.** Try every screen without a scooter.
+- 🧩 **TVS iQube (experimental preview).** Charge, range, odometer, ignition, handlebar buttons, and calls,
+  messages and music on the display. Off by default: turn on **More › Experimental › TVS iQube support**.
 
 ## Works with
 
 - Hero Vida scooters with the Bluetooth telematics unit (TCU). Tested on a **VX2**.
+- **TVS iQube (experimental preview):** turn on **More › Experimental › TVS iQube support** first. Not yet
+  confirmed on a real scooter; directions are not sent yet. Reports from iQube riders are welcome.
 - Android 11 or newer with Bluetooth LE. Google Maps for directions.
 
 Other Vida models may work; please open an issue with what you see.
@@ -46,7 +50,7 @@ Other Vida models may work; please open an issue with what you see.
 ## Install
 
 1. Open the [latest release](https://github.com/CODESURGEN/ruta/releases/latest) on your phone and
-   download `ruta-1.0.2.apk`.
+   download `ruta-1.1.0.apk`.
 2. Open the file. When Android asks, allow your browser (or file manager) to
    **install unknown apps**.
 3. **Play Protect.** Ruta is not on Google Play and reads notifications (for Maps directions and
@@ -58,11 +62,11 @@ Other Vida models may work; please open an issue with what you see.
    3. Open the APK again and install it.
    4. Turn **Scan apps with Play Protect** back on.
 
-   Developers can also install over USB with `adb install -r ruta-1.0.2.apk`.
+   Developers can also install over USB with `adb install -r ruta-1.1.0.apk`.
 
 Official APKs are signed with the Ruta release key, certificate SHA-256:
 `CE:53:91:68:9D:03:E0:54:31:AE:4E:B1:A7:E7:82:7D:B1:2C:D3:CD:2C:3A:63:A5:11:76:7E:06:63:0E:BE:D3`
-(check with `apksigner verify --print-certs ruta-1.0.2.apk`).
+(check with `apksigner verify --print-certs ruta-1.1.0.apk`).
 
 Updates install over the top and keep your history. An APK signed with a different key (for
 example your own build) cannot update it.
@@ -140,7 +144,9 @@ set `RUTA_SIGNER_SHA256` to their own certificate's SHA-256. Details in
 
 ## Docs
 
-- [docs/PROTOCOL.md](docs/PROTOCOL.md) — the scooter's Bluetooth protocol, as far as Ruta uses it
+- [docs/protocols/hero-vida.md](docs/protocols/hero-vida.md) — the Hero Vida Bluetooth protocol, as far as Ruta uses it
+- [docs/protocols/tvs-iqube.md](docs/protocols/tvs-iqube.md) — TVS iQube protocol spec (experimental, clean-room)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the multi-brand model: profiles, capabilities, adapters
 - [docs/DESIGN.md](docs/DESIGN.md) — design principles and screen spec
 - [docs/UIKIT.md](docs/UIKIT.md) — the in-app UI kit (framework views, Material 3 Expressive)
 
@@ -158,10 +164,15 @@ If Ruta helps you, you can show some love via UPI: `repalamanideep54-1@okhdfcban
 [Apache License 2.0](LICENSE). Third-party notices are in [NOTICE](NOTICE) and in the app
 (**More › About › Licences**).
 
+TVS iQube protocol facts were first published by Muthu Kumar in
+[iqube-ble-app](https://github.com/Mkumar0802/iqube-ble-app); Ruta's implementation is independent
+and contains no code, text, tables or assets from that project (see [NOTICE](NOTICE)).
+
 ## Disclaimer
 
-Ruta is an independent project, **not affiliated with, endorsed by or supported by Hero MotoCorp
-or Vida**. "Hero" and "Vida" are used only to say which scooters Ruta works with. Ruta uses only
+Ruta is an independent project, **not affiliated with, endorsed by or supported by Hero MotoCorp,
+Vida or TVS Motor Company**. "Hero", "Vida", "TVS", "iQube", "TVS Connect" and "SmartXonnect" are
+trademarks of their respective owners, used only to say which scooters Ruta works with. Ruta uses only
 the scooter's unencrypted Bluetooth channels and never touches its encrypted command service, but
 the scooter maker does not support it: use it at your own risk. Keep your eyes on the road; set
 up navigation and music before you ride.

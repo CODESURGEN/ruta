@@ -396,8 +396,9 @@ bar.bindScroll(page)                                       // Scaffold does this
 ```
 Pads itself for the status bar (needs window insets to reach it, see §8). Tints to surfaceContainer when
 content scrolls under it; large bars fade the small title in once `bar.header` scrolls away.
-Every bar carries a `DemoChip` between the titles and `trailing`, shown (fade) only while `Demo.active`;
-screens add nothing for it.
+Every bar carries a `DemoChip` between the titles and `trailing`, shown (fade) only while `Demo.active`,
+and a second one labelled "Sim" shown only while the QA simulator runs (`Sim.active`, tap → `Sim.onChip`);
+screens add nothing for them.
 
 ### Demo chip — `DemoChip` (Components.kt, added by `TopAppBar`)
 `class DemoChip(context: Context) : LinearLayout` — filled tertiary-container chip "Demo" (32 dp, 8 dp corners,

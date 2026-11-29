@@ -67,7 +67,8 @@ object PairingEvents {
  * high-priority receiver (exported on 33+: it is a protected system broadcast) calls
  * device.setPin(pin) and, only when that succeeded, abortBroadcast() so the system dialog never
  * shows. Otherwise it reports [PairingEvent.SystemDialog] so the UI can offer the PIN to copy.
- * Requests for other devices are left alone. Logs the pairing variant, never the PIN.
+ * Requests for other devices are left alone. Logs the pairing variant, never the PIN. Never arms or
+ * answers for a scooter of an Open-pairing brand ([guard], critic 5).
  *
  * Arming again for the same scooter keeps the earlier callbacks (the shell may arm before
  * ScooterConnection's bond step does). Every event, including the bond outcomes ScooterConnection
@@ -85,6 +86,10 @@ object PinResponder {
     private var requestSeen = false
     /** What the answerer saw per scooter MAC in this attempt (reset when a new attempt arms, cleared on [disarm]). */
     private val deliveries = HashMap<String, PinDelivery>()
+    /** Brand of the armed scooter as saved (null = not saved). */
+    private var armedBrand: Brand? = null
+    /** Scooters Ruta must never answer for; [ScooterScanner] notes Open-pairing adverts here. */
+    val guard = PinGuard()
 
     /** True while a PIN is armed. */
     val armed: Boolean get() = receiver != null
@@ -111,6 +116,12 @@ object PinResponder {
             onEvent(PairingEvent.Failed("The saved PIN is not usable"))
             return
         }
+        val brand = Scooters.find(context, key)?.brand
+        if (!guard.mayAnswer(key, brand)) {
+            DiagLog.append("Pairing: this scooter pairs without a PIN; Ruta does not answer pairing requests for it")
+            onEvent(PairingEvent.Failed("This scooter does not pair with a PIN"))
+            return
+        }
         if (receiver != null && key == this.mac) {
             this.pin = pin
             if (callbacks.none { it === onEvent }) callbacks += onEvent
@@ -132,7 +143,7 @@ object PinResponder {
             PairingEvents.emit(key, PairingEvent.SystemDialog(pin))
             return
         }
-        app = appContext; receiver = answer; this.mac = key; this.pin = pin; requestSeen = false
+        app = appContext; receiver = answer; this.mac = key; this.pin = pin; requestSeen = false; armedBrand = brand
         deliveries.remove(key) // A new attempt: nothing requested or delivered yet.
         callbacks += onEvent
         restartSafety()
@@ -143,7 +154,7 @@ object PinResponder {
         val registered = receiver
         receiver = null
         if (registered != null) runCatching { app?.unregisterReceiver(registered) }
-        mac = null; pin = null
+        mac = null; pin = null; armedBrand = null
         callbacks.clear()
         deliveries.clear()
     }
@@ -172,6 +183,10 @@ object PinResponder {
         deliveries[target] = PinDelivery(requested = true, variant = variant, delivered = earlier)
         val secret = pin ?: return
         DiagLog.append("Pairing request (${PairingRules.variantName(variant)})")
+        if (!guard.mayAnswer(target, armedBrand)) {
+            DiagLog.append("Pairing: not answered, this scooter pairs without a PIN")
+            return
+        }
         if (PairingRules.answerable(variant)) {
             val accepted = try { device.setPin(secret.toByteArray(Charsets.US_ASCII)) } catch (_: Exception) { false }
             deliveries[target] = PinDelivery(requested = true, variant = variant, delivered = accepted || earlier)
@@ -198,7 +213,8 @@ enum class ScanLimit { NONE, BLUETOOTH_OFF, NO_PERMISSION, LOCATION_OFF, UNSUPPO
 
 /**
  * Finds nearby Hero scooters: paired ones first (from the bonded list, shown even when they are not
- * advertising), then BLE advertisers named "HMC_…" or advertising the TCU info service. Signal
+ * advertising), then BLE advertisers named "HMC_…" or advertising the TCU info service (matched by
+ * [BrandRegistry]; experimental brands are not listed yet). Signal
  * changes are throttled ([ScanAggregator]); the scan stops by itself after 30 s and on [stop].
  * Without scan access (BLUETOOTH_SCAN, or location on Android 11) it lists paired scooters only and
  * reports [limit]. [onResult] and [onStateChange] run on the main thread.
@@ -220,6 +236,8 @@ class ScooterScanner(context: Context, private val onResult: (List<ScanCandidate
     var limit = ScanLimit.NONE; private set
     /** Called when [scanning] or [limit] change. */
     var onStateChange: (() -> Unit)? = null
+    /** More › Experimental: experimental brands are listed only while this says so (read per advert). */
+    var experimentalOn: () -> Boolean = { false }
 
     /** Current list (paired first, then in the order found). */
     val results: List<ScanCandidate> get() = found.snapshot()
@@ -229,6 +247,8 @@ class ScooterScanner(context: Context, private val onResult: (List<ScanCandidate
         stop(notify = false)
         found.clear()
         limit = ScanLimit.NONE
+        // QA simulator (MainActivity `--es sim …`, never in normal use): its scooter only, and no radio scan.
+        Sim.advert()?.let { offerSimulated(it); return }
         val radio = adapter
         when {
             radio == null -> limit = ScanLimit.UNSUPPORTED
@@ -311,11 +331,24 @@ class ScooterScanner(context: Context, private val onResult: (List<ScanCandidate
         val device = result.device ?: return
         val record = result.scanRecord
         val name = record?.deviceName ?: runCatching { device.name }.getOrNull()
-        val uuids = record?.serviceUuids.orEmpty().map { it.uuid.toString() }
-        if (!PairingRules.isScooter(name, uuids)) return
+        val advert = Advert(device.address, name, result.rssi, record?.serviceUuids.orEmpty().map { it.uuid })
+        // Never answer a pairing request from an Open-pairing brand's scooter, listed or not (critic 5).
+        if (BrandRegistry.identify(advert, experimentalOn = true)?.profile?.pairing == PairingMethod.Open) PinResponder.guard.noteOpen(device.address)
+        // Experimental brands only while the rider has them on (More › Experimental).
+        val match = BrandRegistry.identify(advert, experimentalOn()) ?: return
         val bonded = runCatching { device.bondState == BluetoothDevice.BOND_BONDED }.getOrDefault(false)
-        val candidate = ScanCandidate(device.address, name?.trim().orEmpty(), result.rssi, bonded)
+        val candidate = ScanCandidate(device.address, name?.trim().orEmpty(), result.rssi, bonded, match.profile.brand, match.claimed)
         if (found.offer(candidate, SystemClock.elapsedRealtime())) onResult(found.snapshot())
+    }
+
+    /** The simulated scooter as a scan row (Experimental rules as for a real advert). */
+    private fun offerSimulated(advert: Advert) {
+        BrandRegistry.identify(advert, experimentalOn())?.let { match ->
+            found.offer(ScanCandidate(advert.address, advert.name.orEmpty(), advert.rssi, bonded = false, match.profile.brand, match.claimed), SystemClock.elapsedRealtime())
+        }
+        DiagLog.append("Scan: simulator on, listing the simulated scooter only")
+        onResult(found.snapshot())
+        onStateChange?.invoke()
     }
 
     private fun addBonded() {
@@ -323,8 +356,8 @@ class ScooterScanner(context: Context, private val onResult: (List<ScanCandidate
         val now = SystemClock.elapsedRealtime()
         for (device in bonded) {
             val name = runCatching { device.name }.getOrNull()
-            if (!PairingRules.isScooter(name)) continue
-            found.offer(ScanCandidate(device.address, name?.trim().orEmpty(), ScanCandidate.RSSI_UNKNOWN, bonded = true), now)
+            val match = BrandRegistry.identify(Advert(device.address, name, ScanCandidate.RSSI_UNKNOWN), experimentalOn()) ?: continue
+            found.offer(ScanCandidate(device.address, name?.trim().orEmpty(), ScanCandidate.RSSI_UNKNOWN, bonded = true, match.profile.brand, match.claimed), now)
         }
     }
 

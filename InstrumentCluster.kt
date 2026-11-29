@@ -36,7 +36,8 @@ enum class ClusterPart { BATTERY, FRONT, REAR }
  *  - Outer 240° arc = GPS speed 0–80 km/h with ticks (lit up to the current speed) and speed
  *    numerals 0 20 40 60 80 inside the tick ring; bright while riding, quiet at rest.
  *  - Inner left arc = front pack charge ("F"), inner right arc = rear pack ("R"), each filling from
- *    the bottom, coloured by [Theme.batteryColor] (low battery → error).
+ *    the bottom, coloured by [Theme.batteryColor] (low battery → error). A one-pack scooter
+ *    ([packCount] 1) shows its total on both arcs, without pack labels.
  *  - Centre = range ("61" Display L + "km", tiny "est." when estimated), below it the total charge
  *    and under that the state glyph (bolt = charging, electric_moped = drive, local_parking =
  *    standby; last-known and dimmed while disconnected).
@@ -96,6 +97,15 @@ class InstrumentCluster(context: Context) : View(context) {
     private var slowSince = 0L
     /** Called (main thread) when [moving] flips, e.g. to show range in a chip under the gauge. */
     var onMovingChanged: ((Boolean) -> Unit)? = null
+
+    /**
+     * Battery packs the scooter reports (Capabilities.packCount). 2: today's front/rear arcs with
+     * their "F"/"R" labels and tap targets. 1: both arcs show the total (pass it as front and rear),
+     * with no labels; a tap anywhere is BATTERY.
+     */
+    var packCount = 2
+        set(value) { if (field != value) { field = value; invalidate() } }
+    private val split: Boolean get() = packCount > 1
 
     /** Tap on the gauge or a pack label (explain sheets); null = not interactive. */
     var onPartClick: ((ClusterPart) -> Unit)? = null
@@ -280,7 +290,7 @@ class InstrumentCluster(context: Context) : View(context) {
         if (moving && speedKmh != null) parts += "Speed ${speedKmh.roundToInt()} km/h"
         parts += if (range != null) "Range ${range.km.roundToInt()} km" + (if (range.estimated) ", estimated" else "") else "Range unknown"
         if (total != null) parts += "Charge ${total.roundToInt()} %"
-        if (front != null || rear != null) parts += "Front ${front?.roundToInt()?.let { "$it %" } ?: "unknown"}, rear ${rear?.roundToInt()?.let { "$it %" } ?: "unknown"}"
+        if (split && (front != null || rear != null)) parts += "Front ${front?.roundToInt()?.let { "$it %" } ?: "unknown"}, rear ${rear?.roundToInt()?.let { "$it %" } ?: "unknown"}"
         if (state != DriveState.UNKNOWN) parts += state.label
         if (stale && (range != null || total != null)) parts += "last known"
         val text = parts.joinToString(". ")
@@ -411,8 +421,10 @@ class InstrumentCluster(context: Context) : View(context) {
             packPaint.color = blend(if (sweepAmount > 0f) Theme.primary else rearColor, muted, dim * 0.6f)
             canvas.drawArc(innerRect, 180f - START_DEG, -PACK_DEG * r, false, packPaint)
         }
-        drawPack(canvas, "F", hasFront, front, cx - packX, ink, muted)
-        drawPack(canvas, "R", hasRear, rear, cx + packX, ink, muted)
+        if (split) {
+            drawPack(canvas, "F", hasFront, front, cx - packX, ink, muted)
+            drawPack(canvas, "R", hasRear, rear, cx + packX, ink, muted)
+        }
 
         // Centre: range (parked) ↔ speed badge (moving), cross-faded by [mode].
         val rangeAlpha = 1f - mode
@@ -517,8 +529,8 @@ class InstrumentCluster(context: Context) : View(context) {
     // ------------------------------------------------------------------ touch and accessibility
 
     private fun partAt(x: Float, y: Float): ClusterPart? = when {
-        frontHit.contains(x, y) -> ClusterPart.FRONT
-        rearHit.contains(x, y) -> ClusterPart.REAR
+        split && frontHit.contains(x, y) -> ClusterPart.FRONT
+        split && rearHit.contains(x, y) -> ClusterPart.REAR
         (x - cx) * (x - cx) + (y - cy) * (y - cy) <= outerR * outerR && y <= height -> ClusterPart.BATTERY
         else -> null
     }
@@ -596,13 +608,14 @@ class InstrumentCluster(context: Context) : View(context) {
         super.onInitializeAccessibilityNodeInfo(info)
         if (onPartClick == null) return
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Battery details"))
+        if (!split) return
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(frontActionId, "Front pack details"))
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(rearActionId, "Rear pack details"))
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
         val callback = onPartClick
-        if (callback != null && (action == frontActionId || action == rearActionId)) {
+        if (callback != null && split && (action == frontActionId || action == rearActionId)) {
             callback(if (action == frontActionId) ClusterPart.FRONT else ClusterPart.REAR)
             return true
         }

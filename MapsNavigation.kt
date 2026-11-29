@@ -25,6 +25,9 @@ data class MapsCue(
      */
     val tftRoad: String by lazy { thenTurn?.let { RoadNames.thenHint(it) } ?: RoadNames.fit(road) }
 
+    /** [turn] as a brand-neutral [Maneuver] (derived; [turn] stays the source of truth for now). */
+    val maneuver: Maneuver get() = Maneuver.fromHero(turn)
+
     /**
      * Cluster frame; remaining time is derived from the arrival clock at [now]. [distanceMeters]
      * and [remainingMeters] default to this update's values; NavBridge passes the counted-down

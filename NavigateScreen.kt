@@ -104,6 +104,8 @@ class NavigateScreen(private val host: Host) : Screen {
     private val setupAction = bar.addAction("info", "Scooter display setup") { showSetup() }
     private var setupDone = DisplaySetup.isDone(ctx)
     private var setupSheet: BottomSheet? = null
+    /** Capabilities the display rows were last bound for. */
+    private var shownCaps: Capabilities? = null
 
     private val fab = ExtendedFab(ctx, "map", "Maps") { openMaps() }
 
@@ -313,6 +315,7 @@ class NavigateScreen(private val host: Host) : Screen {
         bindStatus(mirror, frame != null)
         bindRange(if (frame != null && !testing) rangeVerdict(frame) else null)
         bindSetup(link)
+        bindDisplayCaps()
 
         hero.contentDescription = if (frame == null) "No route. Start navigation in Google Maps."
         else buildString {
@@ -354,16 +357,16 @@ class NavigateScreen(private val host: Host) : Screen {
         if (metres < 1000) { distance.roll("$metres"); distanceUnit.show("m") }
         else { distance.roll("${metres / 1000}.${metres % 1000 / 100}"); distanceUnit.show("km") }
 
-        // Mirror the display: about TFT_CHARS characters, then "…"; nothing when the frame has no road
+        // Mirror the display: its road width (Vida: TFT_CHARS), then "…"; nothing when the frame has no road
         // (the turn is already in the glyph and the spoken text). The full name is in the explain sheet.
         val roadText = frame.roadText.trim()
-        val cut = roadText.length > RoadNames.TFT_CHARS
-        road.show(if (cut) roadText.take(RoadNames.TFT_CHARS).trimEnd() + "…" else roadText)
+        road.show(CapsUi.previewRoad(host.caps, roadText))
         road.tint(Theme.onSurface)
         // The frame's road may be a "Then …" hint; the sheet and TalkBack get Maps' road and the second turn.
         val cueRoad = preview.road?.trim()?.takeIf { !testing }
         spokenRoad = cueRoad ?: roadText
-        thenTurn = preview.thenTurn?.takeIf { !testing }
+        // A display that shows no second turn ([NavLimits.sendsNextTurn] false) gets no "Then" here either.
+        thenTurn = preview.thenTurn?.takeIf { !testing && host.caps.nav?.sendsNextTurn != false }
         fullRoad = spokenRoad.takeIf { it.isNotEmpty() } ?: preview.instruction?.takeIf { !testing && it.isNotBlank() }
 
         // Maps leaves some values out; a frame from elsewhere (test, demo) carries all of them.
@@ -608,10 +611,23 @@ class NavigateScreen(private val host: Host) : Screen {
         displayRow.checked = host.isEnabled(Feature.DIRECTIONS)
     }
 
-    /** Row while the setup is not done; afterwards only the top-bar info button reopens it. */
+    /**
+     * Row while the setup is not done; afterwards only the top-bar info button reopens it. Neither
+     * for a display that needs no setup ([Capabilities.displaySetupSteps] empty).
+     */
     private fun bindSetupDone() {
-        setupRow.visible(!setupDone)
-        setupAction.visible(setupDone)
+        val needed = host.caps.displaySetupSteps.isNotEmpty()
+        setupRow.visible(needed && !setupDone)
+        setupAction.visible(needed && setupDone)
+    }
+
+    /** Display rows follow the active scooter's brand: no switch or setup without turn-by-turn on its display. */
+    private fun bindDisplayCaps() {
+        val caps = host.caps
+        if (caps == shownCaps) return
+        shownCaps = caps
+        displayRow.visible(caps.nav != null)
+        bindSetupDone()
     }
 
     private fun showSetup() {

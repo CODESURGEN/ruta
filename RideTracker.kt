@@ -132,7 +132,8 @@ class RideTracker(context: Context, private val store: TelemetryStore = Telemetr
 
     private enum class Mode { NONE, PASSIVE, STANDBY, RIDE }
 
-    private class Active(val id: Long, val start: Long, var socStart: Double?) {
+    /** [simulated]: the QA simulator was the scooter when it began (nothing of it is stored, its parked spot neither). */
+    private class Active(val id: Long, val start: Long, var socStart: Double?, val simulated: Boolean = false) {
         val track = RideAccumulator()
         val pending = mutableListOf<RidePoint>()
         var lastStoredAt = 0L
@@ -163,6 +164,8 @@ class RideTracker(context: Context, private val store: TelemetryStore = Telemetr
     private val relabelQueue = ArrayDeque<Ride>()
     // Parking (worker thread): the link as this tracker saw it, the last ignition flag, the newest raw fix.
     private var linkUp = false
+    /** The link [linkUp] saw was the QA simulator's: its end saves no parked spot. */
+    private var linkSimulated = false
     private var lastIgnition: Boolean? = null
     private var lastRaw: GeoFix? = null
 
@@ -262,7 +265,7 @@ class RideTracker(context: Context, private val store: TelemetryStore = Telemetr
     private fun begin(event: RideEvent.Started) {
         val soc = RideInputs.soc?.takeIf { System.currentTimeMillis() - it.time in 0..FRESH_SOC_MS }?.value
         val id = io("start ride") { store.beginRide(event.time, soc) } ?: -1L
-        val ride = Active(id, event.time, soc)
+        val ride = Active(id, event.time, soc, simulated = store.simulated())
         recent.filter { it.time >= event.time }.forEach { record(ride, it) }
         active = ride
         say(if (event.byIgnition) "Ride started (ignition on)" else "Ride started (moving)")
@@ -362,7 +365,7 @@ class RideTracker(context: Context, private val store: TelemetryStore = Telemetr
             if (ready) ride.linkLost = null
         }
         lastIgnition = ignition
-        if (ready) linkUp = true
+        if (ready) { linkUp = true; linkSimulated = store.simulated() }
         else if (linkUp) {
             linkUp = false
             val ride = active
@@ -373,6 +376,7 @@ class RideTracker(context: Context, private val store: TelemetryStore = Telemetr
 
     private fun parkAtRideEnd(ride: Active, event: RideEvent.Ended) {
         if (!parkingOn()) return
+        if (ride.simulated) { say("Parked spot not saved: simulated ride"); return }
         val now = System.currentTimeMillis()
         val stop = ride.track.endPoint?.let { GeoFix(it.time, it.lat, it.lng, it.accuracyM, it.speedKmh) }
         val spot = ParkingRules.atRideEnd(event.reason, event.time, ParkMoment(now, newestFix(now)), ride.ignitionOff, ride.linkLost, stop)
@@ -382,6 +386,7 @@ class RideTracker(context: Context, private val store: TelemetryStore = Telemetr
 
     private fun parkAtLinkEnd(now: Long) {
         if (!parkingOn()) return
+        if (linkSimulated || store.simulated()) { say("Parked spot not saved: simulated scooter"); return }
         val saved = io("read the parked spot") { Parking.stored(app) }
         val candidates = listOf(newestStep(now), lastRaw) + systemFixes(now)
         val spot = ParkingRules.atLinkEnd(now, candidates, saved)

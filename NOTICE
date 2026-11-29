@@ -29,6 +29,15 @@ kotlinx.coroutines (kotlinx-coroutines-core)
   Copyright 2010-2024 JetBrains s.r.o and respective authors and developers
 
 -------------------------------------------------------------------------------
+Acknowledgements
+-------------------------------------------------------------------------------
+
+TVS iQube protocol facts (GATT layout, frame format) were first published by
+Muthu Kumar in iqube-ble-app (https://github.com/Mkumar0802/iqube-ble-app).
+Ruta's implementation is independent and contains no code, text, tables or
+assets from that project.
+
+-------------------------------------------------------------------------------
 Trademarks
 -------------------------------------------------------------------------------
 
@@ -38,3 +47,7 @@ MotoCorp" and "Vida" are trademarks of their respective owners and are used
 here only to describe which scooters Ruta works with. Ruta contains no Hero
 MotoCorp or Vida logos, assets or code. Google Maps is a trademark of
 Google LLC.
+
+Not affiliated with, endorsed by or supported by TVS Motor Company Ltd.
+"TVS", "iQube", "TVS Connect" and "SmartXonnect" are trademarks of their
+respective owners, used only to describe compatibility.

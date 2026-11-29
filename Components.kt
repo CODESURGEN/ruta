@@ -1288,7 +1288,7 @@ class SpecGrid(context: Context, val columns: Int = 2) : LinearLayout(context) {
     private companion object { const val CELL_PAD = 12 }
 
     /** One metric: icon + label, value + unit + note. Spoken as one item ("Battery health 99 %"). */
-    inner class Cell internal constructor(icon: String, label: String, private val description: String) : LinearLayout(context) {
+    inner class Cell internal constructor(icon: String, label: String, private var description: String) : LinearLayout(context) {
         private val iconView = IconView(context, icon, tint = Theme.onSurfaceVariant, iconSizeDp = Icons.CHIP)
         private val labelView = context.singleLine(label, Typography.labelLarge, Theme.onSurfaceVariant)
         private val valueView = context.singleLine(Amounts.NONE, Typography.headlineMedium, Theme.onSurface).tabular()
@@ -1355,6 +1355,9 @@ class SpecGrid(context: Context, val columns: Int = 2) : LinearLayout(context) {
 
         fun setLabel(text: String) = labelView.show(text)
         fun setIcon(name: String, filled: Boolean = false) = iconView.setIcon(name, filled)
+
+        /** What TalkBack names the cell (a cell that changes what it shows). */
+        fun setDescription(text: String) { if (description != text) { description = text; describe() } }
 
         fun setValue(value: String, unit: String? = null) {
             this.value = value; this.unit = unit
@@ -1567,6 +1570,8 @@ open class ListItem(
     }
     private val trailingSlot = FrameLayout(context)
     private var trailingText: TextView? = null
+    private val texts = LinearLayout(context).apply { orientation = VERTICAL }
+    private var footer: View? = null
     private var press: PressScale? = null // Declared before init, which calls setOnClick.
 
     init {
@@ -1578,11 +1583,8 @@ open class ListItem(
         leading.addView(leadingIcon, FrameLayout.LayoutParams(pxi(24), pxi(24), Gravity.CENTER))
         leading.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         addView(leading, LayoutParams(pxi(40), pxi(40)).apply { marginEnd = pxi(16) })
-        val texts = LinearLayout(context).apply {
-            orientation = VERTICAL
-            addView(headlineView, LayoutParams(MATCH, WRAP))
-            addView(supportingView, LayoutParams(MATCH, WRAP))
-        }
+        texts.addView(headlineView, LayoutParams(MATCH, WRAP))
+        texts.addView(supportingView, LayoutParams(MATCH, WRAP))
         addView(texts, LayoutParams(0, WRAP, 1f))
         addView(trailingSlot, LayoutParams(WRAP, WRAP).apply { marginStart = pxi(16) })
         setPaddingRelative(pxi(16), pxi(12), pxi(16), pxi(12))
@@ -1617,6 +1619,13 @@ open class ListItem(
         trailingText = null
         if (view != null) trailingSlot.addView(view, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
         trailingSlot.visible(view != null)
+    }
+
+    /** A small view (e.g. a chip) under the texts, so a wide one does not narrow the headline. Null removes it. */
+    fun setFooter(view: View?) {
+        footer?.let(texts::removeView)
+        footer = view
+        if (view != null) texts.addView(view, LayoutParams(WRAP, WRAP).apply { topMargin = pxi(4) })
     }
 
     /** Trailing supporting text (Label S, e.g. "On", "2.1.0"). */
@@ -2057,6 +2066,9 @@ class TopAppBar(context: Context, val large: Boolean = false) : LinearLayout(con
     /** F-DEMO: "Demo" in every top app bar while demo mode is on (before the bar's own actions). */
     private val demoChip = DemoChip(context)
     private val demoListener: () -> Unit = { syncDemo(animate = true) }
+    /** QA simulator ([Sim]): "Sim" while it runs, so its values cannot be taken for a real scooter's. */
+    private val simChip = DemoChip(context, "Sim", "Scooter simulator. Show its state or end it", "Simulated scooter: Ruta's real link runs against it") { Sim.onChip?.invoke() }
+    private val simListener: () -> Unit = { syncSim(animate = true) }
 
     var title: CharSequence = ""
         set(value) { field = value; smallTitle.show(value); bigTitle.show(value) }
@@ -2084,8 +2096,10 @@ class TopAppBar(context: Context, val large: Boolean = false) : LinearLayout(con
         bar.addView(navButton, LayoutParams(WRAP, WRAP).apply { marginStart = pxi(4) })
         bar.addView(titles, LayoutParams(0, WRAP, 1f).apply { marginStart = pxi(16); marginEnd = pxi(8) })
         bar.addView(demoChip, LayoutParams(WRAP, WRAP).apply { marginEnd = pxi(4) })
+        bar.addView(simChip, LayoutParams(WRAP, WRAP).apply { marginEnd = pxi(4) })
         bar.addView(trailing, LayoutParams(WRAP, WRAP).apply { marginEnd = pxi(8) })
         demoChip.visibility = if (Demo.active) VISIBLE else GONE
+        simChip.visibility = if (Sim.active) VISIBLE else GONE
         addView(bar, LayoutParams(MATCH, WRAP))
         smallSubtitle.visibility = GONE
         bigSubtitle.visibility = GONE
@@ -2105,17 +2119,34 @@ class TopAppBar(context: Context, val large: Boolean = false) : LinearLayout(con
         super.onAttachedToWindow()
         requestApplyInsets()
         Demo.addListener(demoListener)
+        Sim.addListener(simListener)
         syncDemo(animate = false)
+        syncSim(animate = false)
     }
 
     override fun onDetachedFromWindow() {
         Demo.removeListener(demoListener)
+        Sim.removeListener(simListener)
         super.onDetachedFromWindow()
+    }
+
+    /** Last state each chip was told to take; a fade still running toward the other state is not "already there". */
+    private var simShown: Boolean? = null
+    private var demoShown: Boolean? = null
+
+    private fun syncSim(animate: Boolean) {
+        val show = Sim.active
+        // R1: a variant switch ends and restarts the simulator in one go. The end's fade-out has not
+        // moved alpha yet, so "visible at alpha 1" looked settled and its end action hid the chip.
+        if (show == simShown && (simChip.visibility == VISIBLE) == show && simChip.alpha == 1f) return
+        simShown = show
+        if (animate && isShown && Motion.enabled()) Motion.fade(simChip, show) else { simChip.animate().cancel(); simChip.alpha = 1f; simChip.visible(show) }
     }
 
     private fun syncDemo(animate: Boolean) {
         val show = Demo.active
-        if ((demoChip.visibility == VISIBLE) == show && demoChip.alpha == 1f) return
+        if (show == demoShown && (demoChip.visibility == VISIBLE) == show && demoChip.alpha == 1f) return
+        demoShown = show
         if (animate && isShown && Motion.enabled()) Motion.fade(demoChip, show) else { demoChip.animate().cancel(); demoChip.alpha = 1f; demoChip.visible(show) }
     }
 
@@ -2159,10 +2190,17 @@ class TopAppBar(context: Context, val large: Boolean = false) : LinearLayout(con
  * Demo mode's mark (F-DEMO), added by [TopAppBar] to every top app bar and shown only while
  * [Demo.active]: a filled tertiary chip "Demo" (32 dp, 8 dp corners, 48 dp touch target). Tertiary
  * because it is neither an action nor a fault: it says the values are simulated. Tap = the demo
- * sheet ([Demo.onChip]: switch scenario or exit demo).
+ * sheet ([Demo.onChip]: switch scenario or exit demo). The same chip, labelled "Sim", marks the QA
+ * simulator ([Sim], MainActivity `--es sim …`); its tap is [Sim.onChip].
  */
-class DemoChip(context: Context) : LinearLayout(context) {
-    private val label = context.singleLine("Demo", Typography.labelLarge, Theme.onTertiaryContainer)
+class DemoChip(
+    context: Context,
+    text: String = "Demo",
+    description: String = "Demo mode. Change scenario or exit",
+    tooltip: String = "Demo mode: simulated scooter and history",
+    private val onTap: () -> Unit = { Demo.onChip?.invoke() }
+) : LinearLayout(context) {
+    private val label = context.singleLine(text, Typography.labelLarge, Theme.onTertiaryContainer)
     private var press: PressScale? = null // Declared before init (drawableStateChanged runs from the View constructor).
 
     init {
@@ -2178,13 +2216,13 @@ class DemoChip(context: Context) : LinearLayout(context) {
         addView(label, LayoutParams(WRAP, WRAP))
         setPaddingRelative(pxi(16), 0, pxi(16), 0) // Chip metrics without an icon (16 dp sides).
         label.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        contentDescription = "Demo mode. Change scenario or exit"
-        tooltipText = "Demo mode: simulated scooter and history"
+        contentDescription = description
+        tooltipText = tooltip
         isClickable = true
         isFocusable = true
         setOnSingleClick {
             performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            Demo.onChip?.invoke()
+            onTap()
         }
         press = PressScale(this)
     }

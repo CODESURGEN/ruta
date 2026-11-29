@@ -233,7 +233,8 @@ class RidesScreen(private val host: Host) : Screen {
         // Live ride: status + GPS, distance and speed as the hero, speed trace, icon stats, start place.
         val head = row()
         head.addView(liveChip, LinearLayout.LayoutParams(WRAP, WRAP))
-        head.addView(View(this), weighted())
+        // Zero height: a bare View with WRAP height takes the whole AT_MOST height (an empty list's page).
+        head.addView(View(this), weighted(height = 0))
         liveGps.tooltipText = "GPS fix"
         head.addView(liveGps, LinearLayout.LayoutParams(dp(Spacing.TOUCH), dp(Spacing.TOUCH)))
         liveCard.addView(head)

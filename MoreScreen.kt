@@ -36,7 +36,8 @@ import java.util.Locale
  *    shade (they still show in-app). Settings live in [Alerts].
  *  - Permissions: one row each (icon in the standard tonal circle, name, check or error-coloured
  *    state, grant button).
- *  - Data: Export CSV, Diagnostics (sub-page: tests, battery unit reset, demo mode switch, scooter
+ *  - Data: Export CSV, Diagnostics (sub-page: tests, battery unit reset, demo mode switch, the
+ *    Developer "Allow test intents" switch (off by default), scooter
  *    info, raw probe replies, log viewer with copy/share in the top bar). Back closes the sub-page.
  *  - About: the Ruta mark and version, open source link ([SOURCE_URL]), licences sheet
  *    (res/raw/licenses), disclaimer.
@@ -48,11 +49,16 @@ class MoreScreen(private val host: Host) : Screen {
     companion object {
         /** Project page for the "Open source" row (source code and issue tracker). */
         const val SOURCE_URL = "https://github.com/CODESURGEN/ruta"
-        private const val FALLBACK_VERSION = "1.0.2"
+        private const val FALLBACK_VERSION = "1.1.0"
+        /** A saved scooter Ruta can't use now (critic 13), like a disabled ListItem. */
+        private const val DISABLED_ALPHA = 0.38f
         private const val LOG_LINES = 300
         private const val PROBE_MS = 20_000L
         /** Diagnostics › Demo mode's line while it is off. */
         private const val DEMO_OFF = "Simulated scooter and history"
+        /** Diagnostics › Developer › Allow test intents' line. */
+        private const val TEST_INTENTS_OFF = "Off · adb demo and simulator extras are ignored"
+        private const val TEST_INTENTS_ON = "On · turn off when you're done testing"
         /** Survives a shell rebuild (rotation) so Diagnostics reopens where it was. */
         private var diagnosticsOpen = false
         /** Stats tags as the probe log names them (Diagnostics only). */
@@ -93,6 +99,8 @@ class MoreScreen(private val host: Host) : Screen {
         }.apply { tooltipText = featureTip(feature) }
     }
     private var handlebarText: String? = null
+    /** Capabilities the Features and Alerts rows were last filtered for. */
+    private var shownCaps: Capabilities? = null
 
     // ------------------------------------------------------------------ alerts
 
@@ -118,12 +126,25 @@ class MoreScreen(private val host: Host) : Screen {
     private var alertAccess = AlertAccess.ON
     private var notificationsBlocked = false
 
+    // ------------------------------------------------------------------ experimental (MULTIBRAND-PLAN P1)
+
+    private val iqubeSwitch = SwitchListItem(ctx, "TVS iQube support", "Experimental preview", "electric_moped", checked = host.experimentalOn) { on ->
+        host.setExperimental(on)
+        main.haptic(HapticFeedbackConstants.CLOCK_TICK)
+    }.apply { tooltipText = "Find and connect TVS iQube scooters. Not tested on every scooter; your saved scooters stay either way" }
+    private val clockSwitch = SwitchListItem(ctx, "Scooter clock", "iQube · only if it needs it to send data", "schedule", checked = host.iqubeClock) { on ->
+        host.setIqubeClock(on)
+        main.haptic(HapticFeedbackConstants.CLOCK_TICK)
+    }.apply { tooltipText = "Sets the iQube display clock from this phone when the scooter needs it to keep sending data" }
+
     private val permissionRows = AppPermission.entries.map { PermissionRow(it) }
     private var permissionsAt = 0L
 
     // ------------------------------------------------------------------ about
 
     private val versionRow = AboutRow()
+    /** One non-affiliation line per shown or saved brand; follows Experimental and the saved list (renderAbout). */
+    private val notAffiliatedText = ctx.textView("", Typography.bodySmall, Theme.onSurfaceVariant)
 
     init {
         val page = main.page
@@ -153,6 +174,9 @@ class MoreScreen(private val host: Host) : Screen {
         permissionRows.forEach { permissions.addView(it.item) }
         page.add(permissions, 0)
 
+        addSection("Experimental")
+        page.add(ListGroup(ctx).apply { addView(iqubeSwitch); addView(clockSwitch) }, 0)
+
         addSection("Data")
         val data = ListGroup(ctx)
         data.addView(ListItem(ctx, "Export CSV", null, "download") { exportCsv() }.apply {
@@ -175,9 +199,8 @@ class MoreScreen(private val host: Host) : Screen {
             tooltipText = "Open source licences, including Material Symbols"
         })
         page.add(about, 0)
-        page.add(ctx.textView("Not affiliated with Hero MotoCorp or Vida.", Typography.bodySmall, Theme.onSurfaceVariant).apply {
-            setPadding(ctx.dp(Spacing.L), 0, ctx.dp(Spacing.L), 0)
-        }, Spacing.L)
+        page.add(notAffiliatedText.apply { setPadding(ctx.dp(Spacing.L), 0, ctx.dp(Spacing.L), 0) }, Spacing.L)
+        renderAbout()
 
         Scooters.addListener(scootersChanged)
         Demo.addListener(demoChanged)
@@ -224,12 +247,33 @@ class MoreScreen(private val host: Host) : Screen {
     }
 
     override fun render(now: Long) {
+        renderCaps()
         renderScooters()
         refreshPermissions(force = false)
         for ((feature, row) in featureRows) row.checked = host.isEnabled(feature)
+        iqubeSwitch.checked = host.experimentalOn
+        clockSwitch.checked = host.iqubeClock
+        clockSwitch.visible(host.experimentalOn)
         renderHandlebar()
         renderAlerts(force = false)
+        renderAbout()
         if (diagnosticsOpen) diagnostics?.render(now, force = false)
+    }
+
+    private fun renderAbout() {
+        val brands = runCatching { host.savedScooters }.getOrElse { emptyList() }.map { it.brand }
+        val text = CapsUi.notAffiliated(host.experimentalOn, brands).joinToString("\n")
+        if (notAffiliatedText.text.toString() != text) notAffiliatedText.text = text
+        versionRow.setBrands(CapsUi.aboutBrands(host.experimentalOn))
+    }
+
+    /** Feature and alert rows only for what the active scooter can do (Hero Vida: all of them). */
+    private fun renderCaps() {
+        val caps = host.caps
+        if (caps == shownCaps) return
+        shownCaps = caps
+        for ((feature, row) in featureRows) row.visible(CapsUi.supports(caps, feature))
+        messageSwitch.visible(CapsUi.messageAlerts(caps))
     }
 
     // ------------------------------------------------------------------ scooters
@@ -258,16 +302,21 @@ class MoreScreen(private val host: Host) : Screen {
     private fun linked(mac: String, link: LinkStatus = host.link): Boolean =
         link.phase != LinkPhase.IDLE && link.address?.equals(mac, ignoreCase = true) == true
 
+    /** Critic 13: an experimental brand's scooter while Experimental is off stays listed, disabled (never the demo's). */
+    private fun usable(scooter: SavedScooter): Boolean = host.demoActive || CapsUi.usable(scooter.brand, host.experimentalOn)
+
     private fun onScooterTap(row: ScooterRow) {
         val scooter = row.scooter
-        if (linked(scooter.mac)) { openOptions(scooter); return }
+        if (linked(scooter.mac) || !usable(scooter)) { openOptions(scooter); return }
         row.item.haptic(HapticFeedbackConstants.CONFIRM)
         connectTo(scooter)
     }
 
-    /** Makes [scooter] the active one (the host lets go of another linked scooter) and connects to it. */
+    /**
+     * Makes [scooter] the active one and connects to it: connect() selects it itself, releasing another linked
+     * scooter as a switch (selectScooter first would end that link with a RideService STOP that cancels this one).
+     */
     private fun connectTo(scooter: SavedScooter) {
-        host.selectScooter(scooter.mac)
         host.connect(scooter.mac)
         reloadScooters()
     }
@@ -290,13 +339,13 @@ class MoreScreen(private val host: Host) : Screen {
             group.addView(ListItem(ctx, "Disconnect", null, "link_off") {
                 dismissSheet(); main.haptic(HapticFeedbackConstants.CONFIRM); host.disconnect()
             })
-        } else {
+        } else if (usable(scooter)) {
             group.addView(ListItem(ctx, "Connect", null, "bluetooth_connected") {
                 dismissSheet(); main.haptic(HapticFeedbackConstants.CONFIRM); connectTo(scooter)
             })
         }
         group.addView(ListItem(ctx, "Rename", null, "tune") { showRename(scooter) })
-        group.addView(ListItem(ctx, "Change PIN", null, "key") { showPin(scooter) })
+        if (CapsUi.changePin(BrandRegistry.of(scooter.brand))) group.addView(ListItem(ctx, "Change PIN", null, "key") { showPin(scooter) })
         group.addView(ListItem(ctx, "Forget", null, "delete") { showForget(scooter) }.apply { setLeadingTone(Tone.ERROR) })
         dismissSheet()
         present(group, scooter.nickname.ifBlank { PairingRules.DEFAULT_NICKNAME })
@@ -604,11 +653,21 @@ class MoreScreen(private val host: Host) : Screen {
         private val probeRow = ListItem(ctx, "Probe data", null, "sync") { probe() }
         private val displayRow = ListItem(ctx, "Display test", null, "navigation") { displayTest() }
         private val roadRow = ListItem(ctx, "Road-name test", null, "route") { roadNameSheet() }
+        private val arrowRow = ListItem(ctx, "Arrow test", null, "turn_left") { arrowSheet() }
+        private var arrowShown = false
         // M2: moved here from the main list. Only the button acts (a stray row tap resets nothing).
         private val resetButton = ctx.actionButton("Reset", ButtonVariant.TEXT) { resetUnits() }
         private val unitsRow = ListItem(ctx, "Battery units", "Detect again", "battery_5_bar", resetButton)
         // F-DEMO: the switch follows Demo (the shell can refuse a start while the scooter is linked).
         private val demoRow = SwitchListItem(ctx, "Demo mode", DEMO_OFF, "explore", checked = host.demoActive) { on -> setDemo(on) }
+        /**
+         * Off by default: the exported activity ignores the QA intent extras (demo, sim, sim_*) unless
+         * this is on. Only this switch changes it (docs: CONTRIBUTING.md › Test intents).
+         */
+        private val testIntentsRow = SwitchListItem(ctx, "Allow test intents", TEST_INTENTS_OFF, "shield", checked = host.testIntentsAllowed) { on ->
+            host.setTestIntents(on)
+            renderTestIntents()
+        }
         private var demoKey: DemoScenario? = null
         private var demoKeyed = false
         private val infoHeader = ctx.sectionHeader("Scooter")
@@ -628,6 +687,19 @@ class MoreScreen(private val host: Host) : Screen {
         private var logKey: Pair<Int, String?>? = null
         private var infoKey: TcuInfo? = null
         private var running: Triple<Boolean, Boolean, Boolean>? = null
+        private val testsHeader = ctx.sectionHeader("Tests")
+        private val testsGroup = ListGroup(ctx)
+        private val batteryHeader = ctx.sectionHeader("Battery")
+        private val batteryGroup = ListGroup(ctx)
+        private var toolsFor: Set<DiagTool>? = null
+        // QA simulator (Sim, `--es sim …`): what the simulated scooter received, decoded, newest first.
+        private val simHeader = ctx.row()
+        private val simCount = ctx.singleLine("", Typography.labelLarge, Theme.onSurfaceVariant).tabular()
+        private val simRow = ListItem(ctx, "Simulated scooter", null, "electric_moped")
+        private val simGroup = ListGroup(ctx)
+        private val simCard = ctx.filledCard(Spacing.L)
+        private val simText = monoText("", Theme.onSurface)
+        private var simKey: Triple<String?, Int, String?>? = null
 
         init {
             bar.setNavigation { closeDiagnostics() }
@@ -637,17 +709,30 @@ class MoreScreen(private val host: Host) : Screen {
             displayRow.tooltipText = "Shows a sample route on the scooter display for 40 s"
             roadRow.tooltipText = "Measures how many characters of a road name the display shows"
             val page = scaffold.page
-            page.add(ctx.sectionHeader("Tests"), 0)
-            page.add(ListGroup(ctx).apply { addView(probeRow); addView(displayRow); addView(roadRow) }, 0)
+            page.add(testsHeader, 0)
+            arrowRow.tooltipText = "Shows each arrow code on the scooter display so you can note what it draws"
+            page.add(testsGroup.apply { addView(probeRow); addView(displayRow); addView(roadRow); addView(arrowRow) }, 0)
 
             unitsRow.tooltipText = "Detect the battery's reporting units again (if charge or temperature look wrong)"
             resetButton.contentDescription = "Reset battery units"
-            page.add(ctx.sectionHeader("Battery"), Spacing.SECTION - Spacing.S)
-            page.add(ListGroup(ctx).apply { addView(unitsRow) }, 0)
+            page.add(batteryHeader, Spacing.SECTION - Spacing.S)
+            page.add(batteryGroup.apply { addView(unitsRow) }, 0)
 
             demoRow.tooltipText = "A simulated scooter and history for trying Ruta; nothing reaches Bluetooth or your rides"
             page.add(ctx.sectionHeader("Demo"), Spacing.SECTION - Spacing.S)
             page.add(ListGroup(ctx).apply { addView(demoRow) }, 0)
+
+            testIntentsRow.tooltipText = "Lets adb (or any app) start demo mode and the simulator with intent extras. Leave it off"
+            page.add(ctx.sectionHeader("Developer"), Spacing.SECTION - Spacing.S)
+            page.add(ListGroup(ctx).apply { addView(testIntentsRow) }, 0)
+
+            simHeader.addView(ctx.sectionHeader("Simulator"), ctx.weighted())
+            simHeader.addView(simCount, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = ctx.dp(Spacing.L) })
+            simRow.tooltipText = "Ruta's real scooter link runs against it; nothing reaches Bluetooth"
+            page.add(simHeader, Spacing.SECTION - Spacing.S)
+            page.add(simGroup.apply { addView(simRow) }, 0)
+            simCard.addView(simText)
+            page.add(simCard, Spacing.S)
 
             page.add(infoHeader, Spacing.SECTION - Spacing.S)
             infoGroup.addView(firmware); infoGroup.addView(hardware); infoGroup.addView(protocol)
@@ -668,8 +753,11 @@ class MoreScreen(private val host: Host) : Screen {
         }
 
         fun render(now: Long, force: Boolean) {
+            renderTools()
             renderTests()
             renderDemo()
+            renderTestIntents()
+            renderSim()
             val uptime = SystemClock.uptimeMillis()
             if (!force && uptime - refreshedAt < 2_000L) return
             refreshedAt = uptime
@@ -738,6 +826,25 @@ class MoreScreen(private val host: Host) : Screen {
             renderTests()
         }
 
+        /** Spec C13 ARROW_SWEEP: warning first; the tester starts it (and stops it with the same row). */
+        private fun arrowSheet() {
+            if (!ready()) return
+            if (host.arrowSweepRunning) { host.startArrowSweep(); renderTests(); return }
+            val content = ctx.column().apply {
+                addView(ctx.textView(
+                    "Park the scooter and switch the ignition off. Ruta then sends arrow codes 0 to 63, one every 5 s, " +
+                        "labelled \"Arrow N\" on the display. Note what each one shows. Tap Arrow test again to stop.",
+                    Typography.bodyMedium, Theme.onSurfaceVariant
+                ).apply { setPadding(ctx.dp(Spacing.S), 0, ctx.dp(Spacing.S), 0) }, ctx.params())
+                addView(buttons(
+                    ctx.actionButton("Cancel", ButtonVariant.TEXT) { dismissSheet() },
+                    ctx.filledButton("Start", "play_arrow") { dismissSheet(); arrowRow.haptic(HapticFeedbackConstants.CONFIRM); host.startArrowSweep(); renderTests() }
+                ), ctx.params(Spacing.L))
+            }
+            dismissSheet()
+            present(content, "Arrow test")
+        }
+
         /** On: starts the riding scenario (the Demo chip switches it); off: back to the real scooter. */
         private fun setDemo(on: Boolean) {
             demoRow.haptic(HapticFeedbackConstants.CLOCK_TICK)
@@ -756,15 +863,60 @@ class MoreScreen(private val host: Host) : Screen {
             demoRow.setSupporting(scenario?.let { "${it.label} · Tap Demo to switch" } ?: DEMO_OFF)
         }
 
+        private var testIntentsKey: Boolean? = null
+
+        fun renderTestIntents() {
+            val on = host.testIntentsAllowed
+            if (on == testIntentsKey) return
+            testIntentsKey = on
+            testIntentsRow.checked = on
+            testIntentsRow.setSupporting(if (on) TEST_INTENTS_ON else TEST_INTENTS_OFF)
+        }
+
+        /** Only the active brand's tools (Capabilities.diagnostics); a section with none is hidden. */
+        private fun renderTools() {
+            val tools = host.caps.diagnostics
+            if (tools == toolsFor) return
+            toolsFor = tools
+            probeRow.visible(DiagTool.HERO_STATS_PROBE in tools)
+            displayRow.visible(DiagTool.HERO_DISPLAY_TEST in tools)
+            roadRow.visible(DiagTool.ROAD_WIDTH_TEST in tools)
+            arrowRow.visible(DiagTool.ARROW_SWEEP in tools)
+            val tests = listOf(DiagTool.HERO_STATS_PROBE, DiagTool.HERO_DISPLAY_TEST, DiagTool.ROAD_WIDTH_TEST, DiagTool.ARROW_SWEEP).any { it in tools }
+            testsHeader.visible(tests)
+            testsGroup.visible(tests)
+            val units = DiagTool.HERO_UNIT_RESET in tools
+            unitsRow.visible(units)
+            batteryHeader.visible(units)
+            batteryGroup.visible(units)
+        }
+
         private fun renderTests() {
             val testing = host.displayTestRunning
             val probing = SystemClock.uptimeMillis() < probeUntil
             val next = Triple(probing, testing && lastTest !== roadRow, testing && lastTest === roadRow)
+            val sweeping = host.arrowSweepRunning
+            if (sweeping != arrowShown) { arrowShown = sweeping; arrowRow.setTrailingText(if (sweeping) "Running" else null, Theme.primary) }
             if (next == running) return
             running = next
             probeRow.setTrailingText(if (next.first) "Running" else null, Theme.primary)
             displayRow.setTrailingText(if (next.second) "Running" else null, Theme.primary)
             roadRow.setTrailingText(if (next.third) "Running" else null, Theme.primary)
+        }
+
+        /** Shown only while the QA simulator runs: its state and every frame it received (decoded, newest first). */
+        private fun renderSim() {
+            val sim = Sim.peripheral
+            val frames = sim?.frameLog().orEmpty()
+            val key = Triple(sim?.summary, frames.size, frames.lastOrNull())
+            if (key == simKey || simText.hasSelection()) return
+            simKey = key
+            listOf(simHeader, simGroup, simCard).forEach { it.visible(sim != null) }
+            if (sim == null) return
+            simRow.setHeadline(SimIqubeVariant.of(Sim.key)?.label ?: "Simulated scooter")
+            simRow.setSupporting(sim.summary)
+            simCount.show(if (frames.isEmpty()) "" else "${frames.size}")
+            simText.show(if (frames.isEmpty()) "No frames received yet" else frames.takeLast(LOG_LINES).asReversed().joinToString("\n"))
         }
 
         private fun renderInfo() {
@@ -939,19 +1091,29 @@ class MoreScreen(private val host: Host) : Screen {
             val active = activeMac?.equals(scooter.mac, ignoreCase = true) == true
             val mine = link.address?.equals(scooter.mac, ignoreCase = true) == true
             val phase = if (mine) link.phase else LinkPhase.IDLE
-            val key = "$active/$phase/${scooter.bleName}"
+            val usable = usable(scooter)
+            val key = "$active/$phase/${scooter.bleName}/${scooter.brand}/$usable"
             if (key == state) return
             state = key
-            val name = scooter.bleName.ifBlank { "Hero scooter" } // a word, never the MAC address
-            when (phase) {
-                LinkPhase.READY -> item.setSupporting("$name · Connected", Theme.primary)
-                LinkPhase.CONNECTING -> item.setSupporting("$name · Connecting")
-                LinkPhase.IDLE -> item.setSupporting(name)
+            // A word, never the MAC address. Brands other than Hero Vida carry a text brand chip.
+            val ble = scooter.bleName.ifBlank { CapsUi.unnamed(scooter.brand) }
+            val name = if (scooter.brand == Brand.HERO_VIDA) ble else "${scooter.brand.displayName} · $ble"
+            when {
+                !usable -> item.setSupporting("$name · ${CapsUi.DISABLED_NOTE}")
+                phase == LinkPhase.READY -> item.setSupporting("$name · Connected", Theme.primary)
+                phase == LinkPhase.CONNECTING -> item.setSupporting("$name · Connecting")
+                else -> item.setSupporting(name)
             }
-            item.setIcon("electric_moped", filled = active)
-            item.setLeadingTone(if (active) Tone.PRIMARY else Tone.SECONDARY)
-            check.visible(active)
-            item.tooltipText = if (active) "Active scooter" else "Tap to connect"
+            item.setIcon("electric_moped", filled = active && usable)
+            item.setLeadingTone(if (active && usable) Tone.PRIMARY else Tone.SECONDARY)
+            check.visible(active && usable)
+            // Disabled, not removed: its history and settings stay until the rider forgets it.
+            item.alpha = if (usable) 1f else DISABLED_ALPHA
+            item.tooltipText = when {
+                !usable -> CapsUi.DISABLED_NOTE
+                active -> "Active scooter"
+                else -> "Tap to connect"
+            }
         }
     }
 
@@ -961,6 +1123,8 @@ class MoreScreen(private val host: Host) : Screen {
      */
     private inner class AboutRow : LinearLayout(ctx) {
         private val version = ctx.singleLine("", Typography.labelLarge, Theme.onSurfaceVariant).tabular()
+        private var versionName = ""
+        private var brands = CapsUi.aboutBrands(experimentalOn = false)
 
         init {
             orientation = HORIZONTAL
@@ -976,8 +1140,16 @@ class MoreScreen(private val host: Host) : Screen {
         }
 
         fun setVersion(name: String) {
+            versionName = name
             version.show(name)
-            contentDescription = "Ruta, version $name. For Hero Vida scooters"
+            contentDescription = "Ruta, version $name. $brands"
+        }
+
+        /** Follows More › Experimental (CapsUi.aboutBrands). */
+        fun setBrands(text: String) {
+            if (text == brands) return
+            brands = text
+            setVersion(versionName)
         }
     }
 

@@ -1,0 +1,7 @@
+# Build output and the locally generated debug key (never commit keys or APKs)
+build/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.pass
