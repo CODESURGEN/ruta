@@ -2,15 +2,29 @@ package dev.codesurgen.ruta
 
 /*
  * Pure rules behind scooter pairing and first-run onboarding (no android.* imports, so test.sh
- * compiles them on the host): PIN and nickname validation, which advertisements are Hero TCUs,
+ * compiles them on the host): PIN and nickname validation, which advertisements are Hero TCUs
+ * (brand matching in general: Brands.kt), which scooters the PIN answerer may answer for,
  * signal bars, scan-list ordering and throttling, bond outcomes, pairing-variant names and the
  * onboarding step order. Platform code lives in Pairing.kt, SecureStore.kt and Onboarding.kt.
  */
 
-/** One scooter on the Find scooter step. [rssi] is [RSSI_UNKNOWN] for a paired scooter not heard yet. */
-data class ScanCandidate(val mac: String, val name: String, val rssi: Int, val bonded: Boolean) {
+/**
+ * One scooter on the Find scooter step. [rssi] is [RSSI_UNKNOWN] for a paired scooter not heard yet.
+ * [brand]: the profile that matched; [claimed]: the match proves that brand (a name-only "TVS" match
+ * does not prove an iQube, critic 11).
+ */
+data class ScanCandidate(
+    val mac: String, val name: String, val rssi: Int, val bonded: Boolean,
+    val brand: Brand = Brand.HERO_VIDA, val claimed: Boolean = true
+) {
     /** 0..4 bars; 0 = not heard (paired, out of range or connected elsewhere). */
     val bars: Int get() = PairingRules.signalBars(rssi)
+
+    /** The proven brand; null for a name-only match that could be another model. */
+    val claimedBrand: Brand? get() = brand.takeIf { claimed }
+
+    /** Row chip: "Vida", "iQube · Preview" or "TVS (unverified)". */
+    val chip: String get() = BrandRegistry.of(brand).copy.let { if (claimed) it.chip else it.unverifiedChip }
 
     companion object {
         const val RSSI_UNKNOWN = Int.MIN_VALUE
@@ -93,6 +107,21 @@ object PairingRules {
         val clean = input.orEmpty().trim().replace(Regex("\\s+"), " ")
         if (clean.isEmpty()) return DEFAULT_NICKNAME
         return if (clean.length <= NICKNAME_MAX) clean else clean.substring(0, NICKNAME_MAX).trimEnd()
+    }
+
+    /**
+     * [nickname] for a newly added scooter, numbered ("My scooter 2") when a saved one already uses it
+     * ([taken], any case), so rows in More › Scooters can be told apart without showing an address.
+     */
+    fun uniqueNickname(nickname: String, taken: Collection<String>): String {
+        val used = taken.map { it.trim().lowercase() }.toSet()
+        if (nickname.lowercase() !in used) return nickname
+        for (n in 2..99) {
+            val suffix = " $n"
+            val candidate = nickname.take(NICKNAME_MAX - suffix.length).trimEnd() + suffix
+            if (candidate.lowercase() !in used) return candidate
+        }
+        return nickname
     }
 
     /** "aa-bb-cc-dd-ee-ff" / "aabbccddeeff" / "AA:BB:…" → "AA:BB:CC:DD:EE:FF"; null when it is not a MAC. */
@@ -203,7 +232,7 @@ object PairingRules {
     /** One plain next step for [failure]; [name] = the scooter's Bluetooth name as Android lists it. */
     fun failureHint(failure: PairingFailure, name: String? = null): String = when (failure) {
         PairingFailure.WRONG_PIN -> "Open the Vida app and copy the PIN it shows now"
-        PairingFailure.NO_PIN_REQUEST -> "If Android asked for a PIN, type it there. Close the Vida app and try again"
+        PairingFailure.NO_PIN_REQUEST -> "If Android showed a pairing request, accept it there (type the PIN if it asks for one). Close the Vida app and try again"
         PairingFailure.STALE_BOND -> "Forget ${name?.trim()?.takeIf { it.isNotEmpty() } ?: "the scooter"} in Bluetooth settings, then pair again"
         PairingFailure.REJECTED -> "Try again and accept the pairing request"
         PairingFailure.LINK_LOST -> "Close the Vida app, keep the scooter on and near, and try again"
@@ -263,10 +292,13 @@ class ScanAggregator(private val throttleMs: Long = PairingRules.RSSI_THROTTLE_M
             mac = mac,
             name = candidate.name.ifBlank { old.name },
             rssi = if (candidate.rssi == ScanCandidate.RSSI_UNKNOWN) old.rssi else candidate.rssi,
-            bonded = old.bonded || candidate.bonded
+            bonded = old.bonded || candidate.bonded,
+            // A service match heard once stays proven for this brand.
+            claimed = candidate.claimed || (old.claimed && old.brand == candidate.brand)
         )
         byMac[mac] = merged
-        val structural = old == null || old.bonded != merged.bonded || old.name != merged.name
+        val structural = old == null || old.bonded != merged.bonded || old.name != merged.name ||
+            old.brand != merged.brand || old.claimed != merged.claimed
         if (structural) { publishedAt = now; dirty = false; return true }
         if (old.bars == merged.bars) return false
         dirty = true
@@ -283,6 +315,25 @@ class ScanAggregator(private val throttleMs: Long = PairingRules.RSSI_THROTTLE_M
     fun snapshot(): List<ScanCandidate> = PairingRules.ordered(byMac.values)
 
     fun clear() { byMac.clear(); dirty = false; publishedAt = Long.MIN_VALUE / 2 }
+}
+
+/**
+ * Critic 5 / spec S1: the PIN answerer must never answer for a scooter of an Open-pairing brand. A
+ * MAC heard advertising as one (even by name only, even with its brand's Experimental switch off)
+ * or saved under one is refused. Main thread only.
+ */
+class PinGuard {
+    private val open = HashSet<String>()
+
+    /** [mac] advertised as an Open-pairing brand's scooter. */
+    fun noteOpen(mac: String) { open += PairingRules.normalizeMac(mac) ?: mac.uppercase() }
+
+    /** True when Ruta may answer a pairing request for [mac], saved as [savedBrand] (null = not saved, legacy Hero). */
+    fun mayAnswer(mac: String, savedBrand: Brand?): Boolean {
+        val key = PairingRules.normalizeMac(mac) ?: return false
+        if (key in open) return false
+        return BrandRegistry.of(savedBrand ?: Brand.HERO_VIDA).pairing is PairingMethod.Pin
+    }
 }
 
 /** First-run / add-scooter steps, in order. */

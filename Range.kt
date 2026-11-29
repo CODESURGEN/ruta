@@ -20,19 +20,28 @@ data class RangeEstimate(val km: Double, val estimated: Boolean, val kmPerPercen
 
 /**
  * The km per charge point the range estimate uses: learned from [rides] qualifying rides (≥ 3 km,
- * ≥ 2 points used), or [RangeModel.DEFAULT_KM_PER_PERCENT] while there are none. Always clamped.
+ * ≥ 2 points used), or the brand's [BrandProfile.defaultKmPerPercent] while there are none (Hero Vida:
+ * [RangeModel.DEFAULT_KM_PER_PERCENT]). Always clamped.
  */
 data class RangeEfficiency(val kmPerPercent: Double, val rides: Int) {
     /** False while this is still the default; the UI labels it "est.". */
     val learned: Boolean get() = rides > 0
 
     companion object {
+        /** Hero Vida's default; equal to [defaultFor] ([HeroVidaProfile]). */
         val DEFAULT = RangeEfficiency(RangeModel.DEFAULT_KM_PER_PERCENT, 0)
+
+        /** [profile]'s default efficiency, not learned ("est."). */
+        fun defaultFor(profile: BrandProfile) = RangeEfficiency(RangeModel.clampKmPerPercent(profile.defaultKmPerPercent, profile), 0)
     }
 }
 
+/**
+ * Range maths. The defaults and bounds come from the scooter's [BrandProfile]; the overloads without
+ * one are Hero Vida's ([HeroVidaProfile], whose values are the constants below).
+ */
 object RangeModel {
-    /** VX2 TFT: 64 km at 57 %, 62 km at 55 %, 61 km at 55 %. */
+    /** Hero Vida (VX2 TFT): 64 km at 57 %, 62 km at 55 %, 61 km at 55 %. */
     const val DEFAULT_KM_PER_PERCENT = 1.12
     const val MIN_KM_PER_PERCENT = 0.7
     const val MAX_KM_PER_PERCENT = 1.6
@@ -44,10 +53,15 @@ object RangeModel {
     /** A decoded range outside 0..this is a misread field and ignored. */
     const val MAX_DECODED_KM = 300.0
 
-    /** [kmPerPercent] clamped to 0.7..1.6; non-finite or non-positive → the default. */
-    fun clampKmPerPercent(kmPerPercent: Double): Double =
-        if (kmPerPercent.isFinite() && kmPerPercent > 0) kmPerPercent.coerceIn(MIN_KM_PER_PERCENT, MAX_KM_PER_PERCENT)
-        else DEFAULT_KM_PER_PERCENT
+    /** [kmPerPercent] clamped to 0.7..1.6; non-finite or non-positive → the default (Hero Vida). */
+    fun clampKmPerPercent(kmPerPercent: Double): Double = clampKmPerPercent(kmPerPercent, HeroVidaProfile)
+
+    /** [kmPerPercent] clamped to [profile]'s range; non-finite or non-positive → its default. */
+    fun clampKmPerPercent(kmPerPercent: Double, profile: BrandProfile): Double {
+        val range = profile.kmPerPercentRange
+        return if (kmPerPercent.isFinite() && kmPerPercent > 0) kmPerPercent.coerceIn(range.start, range.endInclusive)
+        else profile.defaultKmPerPercent.coerceIn(range.start, range.endInclusive)
+    }
 
     /**
      * Range from the scooter-total [socPercent] (0..100) and [kmPerPercent]. A plausible [decodedKm]
@@ -81,16 +95,20 @@ object RangeModel {
      */
     fun learnedKmPerPercent(rides: List<Ride>): Double = efficiency(rides).kmPerPercent
 
-    /** [learnedKmPerPercent] with the number of rides it learned from (0 → the default, "est."). */
-    fun efficiency(rides: List<Ride>): RangeEfficiency {
-        var value = DEFAULT_KM_PER_PERCENT
+    /** [learnedKmPerPercent] with the number of rides it learned from (0 → the default, "est."). Hero Vida. */
+    fun efficiency(rides: List<Ride>): RangeEfficiency = efficiency(rides, HeroVidaProfile)
+
+    /** As above, starting from [profile]'s default and clamped to its range. */
+    fun efficiency(rides: List<Ride>, profile: BrandProfile): RangeEfficiency {
+        val range = profile.kmPerPercentRange
+        var value = profile.defaultKmPerPercent
         var samples = 0
         for (ride in rides.sortedBy { it.start }) {
             val sample = rideSample(ride.distanceM, ride.socStart, ride.socEnd) ?: continue
-            value += LEARN_ALPHA * (sample.coerceIn(MIN_KM_PER_PERCENT, MAX_KM_PER_PERCENT) - value)
+            value += LEARN_ALPHA * (sample.coerceIn(range.start, range.endInclusive) - value)
             samples++
         }
-        return RangeEfficiency(clampKmPerPercent(value), samples)
+        return RangeEfficiency(clampKmPerPercent(value, profile), samples)
     }
 
     /** Charge history (pack 0) as a range series in km with the same efficiency for every point. */

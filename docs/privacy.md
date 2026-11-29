@@ -5,20 +5,22 @@ permalink: /privacy
 
 # Ruta privacy policy
 
-Effective 17 November 2026 · App: Ruta (`dev.codesurgen.ruta`) · Developer: Repala Manideep (CODESURGEN)
+Effective 29 November 2026 · App: Ruta (`dev.codesurgen.ruta`) · Developer: Repala Manideep (CODESURGEN)
 
-Ruta is an unofficial, open-source companion app for Hero Vida electric scooters. It is not affiliated with
-Hero MotoCorp Ltd. or Vida. Source code: https://github.com/CODESURGEN/ruta
+Ruta is an unofficial, open-source companion app for Hero Vida electric scooters, with an experimental,
+off-by-default preview for TVS iQube scooters. It is not affiliated with Hero MotoCorp Ltd., Vida or TVS Motor
+Company Ltd. Source code: https://github.com/CODESURGEN/ruta
 
 ## Summary
 - Ruta has **no account, no ads, no analytics and no Ruta server**. The developer receives none of your data.
 - What Ruta records is kept in Ruta's own app storage on your phone.
-- Data leaves the phone only when Android's Geocoder looks up place names for ride and parking points (see
+- Apart from what Ruta shows on your own scooter's display over Bluetooth (see below), data leaves the phone
+  only when Android's Geocoder looks up place names for ride and parking points (see
   Internet below), or when **you** choose to export a CSV, share a diagnostics log, share a location or open a
   link in Google Maps.
 
 ## What Ruta stores on your phone
-- **Scooter link:** your scooter's Bluetooth name and address, and its Bluetooth PIN (encrypted with an Android
+- **Scooter link:** your scooter's Bluetooth name and address, and, for a Hero Vida, its Bluetooth PIN (encrypted with an Android
   Keystore key).
 - **Battery and vehicle readings** received from the scooter (charge, range, temperature, health, odometer),
   battery history and charging sessions.
@@ -28,6 +30,18 @@ Hero MotoCorp Ltd. or Vida. Source code: https://github.com/CODESURGEN/ruta
   (`Android/data/dev.codesurgen.ruta/files/logs`) and in Android's system log. It can contain the scooter's
   Bluetooth name and address, caller names or numbers, song titles and artists, and Google Maps direction text.
   It is never sent anywhere unless you share it.
+
+## What Ruta sends to the scooter
+Only over Bluetooth, only to the scooter you connect, and only for its display:
+- Google Maps turn directions (Hero Vida; not sent to a TVS iQube yet), the song and artist playing, the
+  caller's name or number, and (Hero Vida) missed-call and unread-message counts.
+- If you turn on "Show who messaged": the app name and the sender's name of a new message, never its text.
+- The phone's local time, to set the scooter's clock. On a Hero Vida this goes with the phone's battery level
+  and signal strength in the phone-status frame; on a TVS iQube only while the scooter needs it to keep
+  sending data, and you can turn it off under **More › Experimental › Scooter clock**.
+
+Ruta never sends your phone number, contact list, location or account details to the scooter, and never sends
+any command that controls the vehicle.
 
 ## What Ruta reads and why
 | Permission | Used for |

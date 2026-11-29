@@ -44,84 +44,6 @@ data class LinkStatus(
     val connectedAt: Long = 0L
 )
 
-/** One pack (or the scooter total) as last reported; null = never reported. */
-data class PackSnapshot(
-    val soc: Double? = null,
-    val health: Double? = null,
-    val energy: Double? = null,
-    val temperatureC: Double? = null,
-    /** Raw BMS status word: 4 = Drive, 0/2 = Standby (show via [DriveState], never raw). */
-    val status: Int? = null,
-    /** Time of the newest reading in this pack (0 = none). */
-    val updatedAt: Long = 0L
-)
-
-/**
- * Latest BMS values (last-known values survive a disconnect). [fresh] false = show them dimmed.
- * [pack1]/[pack2] are labelled "F"/"R" in the UI (DESIGN › Home).
- */
-data class BatterySnapshot(
-    val total: PackSnapshot = PackSnapshot(),
-    val pack1: PackSnapshot = PackSnapshot(),
-    val pack2: PackSnapshot = PackSnapshot(),
-    /** Link READY and the total charge reading is at most 90 s old. */
-    val fresh: Boolean = false,
-    val updatedAt: Long = 0L
-) {
-    val hasData: Boolean get() = updatedAt > 0L
-    /** |pack1 − pack2| charge in points, when both are known. */
-    val imbalance: Double? get() {
-        val a = pack1.soc ?: return null
-        val b = pack2.soc ?: return null
-        return kotlin.math.abs(a - b)
-    }
-
-    companion object {
-        const val FRESH_MS = 90_000L
-
-        /** Builds a snapshot from per-pack readings (pack 0 = total, 1, 2). */
-        fun of(reading: (Int, Metric) -> Reading?, now: Long, linkReady: Boolean): BatterySnapshot {
-            fun pack(n: Int): PackSnapshot {
-                val values = Metric.entries.associateWith { reading(n, it) }
-                return PackSnapshot(
-                    soc = values[Metric.SOC]?.value,
-                    health = values[Metric.HEALTH]?.value,
-                    energy = values[Metric.ENERGY]?.value,
-                    temperatureC = values[Metric.TEMPERATURE]?.value,
-                    status = values[Metric.STATUS]?.value?.toInt(),
-                    updatedAt = values.values.maxOfOrNull { it?.time ?: 0L } ?: 0L
-                )
-            }
-            val total = pack(0)
-            val socAt = reading(0, Metric.SOC)?.time ?: 0L
-            val one = pack(1); val two = pack(2)
-            return BatterySnapshot(
-                total = total, pack1 = one, pack2 = two,
-                fresh = linkReady && socAt > 0 && now - socAt in 0..FRESH_MS,
-                updatedAt = maxOf(total.updatedAt, one.updatedAt, two.updatedAt)
-            )
-        }
-    }
-}
-
-/** Scooter state glyph in the cluster centre: bolt / electric_moped / local_parking. */
-enum class DriveState(val label: String, val icon: String) {
-    UNKNOWN("—", "electric_moped"),
-    STANDBY("Standby", "local_parking"),
-    DRIVE("Drive", "electric_moped"),
-    CHARGING("Charging", "bolt");
-
-    companion object {
-        /** DESIGN F8: status 4 = Drive, 0/2 = Standby; charging wins. */
-        fun of(status: Int?, charging: Boolean): DriveState = when {
-            charging -> CHARGING
-            status == 4 -> DRIVE
-            status == 0 || status == 2 -> STANDBY
-            else -> UNKNOWN
-        }
-    }
-}
-
 /** What the Navigate preview shows: exactly the frame the scooter display is being sent. */
 data class NavPreview(
     /** Frame being sent (turn, distance, road as abbreviated for the TFT, arrival, remaining); null = no route. */
@@ -163,15 +85,6 @@ enum class AppPermission(val label: String, val icon: String) {
 
 /** GRANTED / PARTIAL (e.g. approximate location) / DENIED (ask) / BLOCKED (open app settings) / NOT_NEEDED (this Android version). */
 enum class PermissionState { GRANTED, PARTIAL, DENIED, BLOCKED, NOT_NEEDED }
-
-/** User toggles (More › Features, Navigate). */
-enum class Feature(val label: String, val icon: String) {
-    DIRECTIONS("Directions", "navigation"),
-    MUSIC("Music", "music_note"),
-    CALLS("Calls", "call"),
-    HANDLEBAR("Handlebar buttons", "sports_motorsports"),
-    AUTO_CONNECT("Auto-connect", "bluetooth_searching")
-}
 
 interface Host {
     // ------------------------------------------------------------------ platform
@@ -235,6 +148,9 @@ interface Host {
 
     /** Ignition, handle lock, ride mode, speed limit (last known; null before the first frame). */
     val vehicle: VehicleState? get() = null
+
+    /** The scooter's own odometer in km (caps.odometer: iQube T4), last known for this scooter; null when not reported. */
+    val odometerKm: Double? get() = null
 
     /** Telematics unit info (VIN, firmware) for About/Diagnostics. */
     val tcuInfo: TcuInfo? get() = null
@@ -358,6 +274,29 @@ interface Host {
     /** The scooter Connect and auto-connect use; null before the first one is added. */
     val activeScooter: SavedScooter? get() = Scooters.active(context)
 
+    /**
+     * Brand profile of the active scooter (Hero Vida before one is added; the demo scenario's brand in
+     * demo mode, through [activeScooter]). MULTIBRAND-PLAN §3.7 step 4.
+     */
+    val profile: BrandProfile get() = BrandRegistry.of(activeScooter?.brand ?: Brand.HERO_VIDA)
+
+    /** What the active scooter can show: the screens decide from this alone ([CapsUi], MULTIBRAND-PLAN §4). */
+    val caps: Capabilities get() = profile.caps
+
+    /**
+     * Experimental brands are turned on (More › Experimental, P1). Off: saved scooters of those brands
+     * stay saved with their history but show disabled and never connect ([CapsUi.usable], critic 13).
+     */
+    val experimentalOn: Boolean get() = false
+
+    /** More › Experimental › "TVS iQube support" (off by default). Off ends an iQube link; saved iQubes stay. */
+    fun setExperimental(on: Boolean) {}
+
+    /** iQube only: may Ruta send the clock frame when the scooter needs it to stream (spec S5)? On by default. */
+    val iqubeClock: Boolean get() = true
+
+    fun setIqubeClock(on: Boolean) {}
+
     /** What to call the active scooter: its nickname, or "My scooter". Never a hardcoded model name. */
     val scooterName: String get() = activeScooter?.nickname?.takeIf { it.isNotBlank() } ?: "My scooter"
 
@@ -419,6 +358,15 @@ interface Host {
     /** Opens the demo sheet (switch scenario, Exit demo): what the top-bar "Demo" chip does. */
     fun showDemoSheet() {}
 
+    /**
+     * More › Diagnostics › Developer › Allow test intents (off by default, persisted): whether the
+     * exported activity honours the QA extras (`demo`, `demo_seed`, `sim`, `sim_call`, `sim_music`,
+     * `sim_message`). Changed only by that switch, never by an intent.
+     */
+    val testIntentsAllowed: Boolean get() = false
+
+    fun setTestIntents(on: Boolean) {}
+
     // ------------------------------------------------------------------ diagnostics and data
 
     /** Recent log lines, oldest first. */
@@ -452,6 +400,14 @@ interface Host {
 
     /** True while the display test or road-name test runs. */
     val displayTestRunning: Boolean get() = false
+
+    /**
+     * iQube ARROW_SWEEP (spec C13): starts, or stops while running, the arrow-code test (codes 0..63,
+     * parked with the ignition off). Offered only when the brand's caps list the tool.
+     */
+    fun startArrowSweep() {}
+
+    val arrowSweepRunning: Boolean get() = false
 
     /** Forgets the latched battery unit scales so they are detected again. */
     fun resetUnits() {}

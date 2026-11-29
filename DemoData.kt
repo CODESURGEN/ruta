@@ -24,8 +24,11 @@ import kotlin.math.sqrt
  * a scenario's state is a function of the time since it started (nothing accumulates, nothing drifts).
  */
 
-/** What demo mode simulates. [key] is the `demo` intent extra (`--es demo riding`); `off` ends demo mode. */
-enum class DemoScenario(val key: String, val label: String, val icon: String, val detail: String) {
+/**
+ * What demo mode simulates. [key] is the `demo` intent extra (`--es demo riding`); `off` ends demo mode.
+ * [profile]: the simulated scooter's brand (its capabilities decide what the demo reports and shows).
+ */
+enum class DemoScenario(val key: String, val label: String, val icon: String, val detail: String, val profile: BrandProfile = HeroVidaProfile) {
     PARKED("parked", "Parked", "local_parking", "Offline, parked nearby"),
     RIDING("riding", "Riding", "electric_moped", "Live speed and ride"),
     NAVIGATING("navigating", "Navigating", "navigation", "Directions and range check"),
@@ -91,6 +94,8 @@ data class DemoTrack(val title: String, val artist: String, val durationMs: Long
  */
 class DemoHistory internal constructor(
     val seedAt: Long,
+    /** The brand the month was seeded for: its readings are only what that brand reports. */
+    val profile: BrandProfile,
     val rides: List<DemoRide>,
     val charges: List<ChargeSession>,
     private val segments: List<DemoData.Segment>
@@ -200,10 +205,10 @@ object DemoData {
     internal class Segment(val start: Long, val end: Long, val socStart: Double, val socEnd: Double, val kind: Kind)
 
     /**
-     * The demo month ending at [seedAt] (local time zone: rides happen at commuting hours). Same input,
-     * same output.
+     * The demo month ending at [seedAt] (local time zone: rides happen at commuting hours) for a
+     * scooter of [profile]'s brand. Same input, same output.
      */
-    fun history(seedAt: Long): DemoHistory {
+    fun history(seedAt: Long, profile: BrandProfile = HeroVidaProfile): DemoHistory {
         val from = seedAt - DAYS * DAY_MS
         // 1. Ride tracks (distance decides the charge each ride uses).
         val drives = ArrayList<Pair<PlannedRide, List<RidePoint>>>()
@@ -264,7 +269,7 @@ object DemoData {
             val (socStart, socEnd) = socs[i]!!
             DemoRide(summary(i + 1L, plan.from, plan.to, points, socStart, socEnd), points)
         }
-        return DemoHistory(seedAt, rides, sessions, segments)
+        return DemoHistory(seedAt, profile, rides, sessions, segments)
     }
 
     /** [seedAt]'s day minus [daysAgo], at [hour]:[minute] local time. */
@@ -451,7 +456,9 @@ object DemoData {
             val tRear = air + warm + 0.6
             val riding = current.kind == Kind.RIDE && time >= current.start
 
-            fun put(pack: Int, metric: Metric, value: Double) = action(Reading(pack, metric, round2(value), time))
+            fun put(pack: Int, metric: Metric, value: Double) {
+                if (CapsUi.reports(history.profile.caps, pack, metric)) action(Reading(pack, metric, round2(value), time))
+            }
             put(0, Metric.SOC, soc); put(1, Metric.SOC, front); put(2, Metric.SOC, rear)
             put(0, Metric.ENERGY, soc - 1.6); put(1, Metric.ENERGY, front - 1.4); put(2, Metric.ENERGY, rear - 1.9)
             put(0, Metric.TEMPERATURE, (tFront + tRear) / 2); put(1, Metric.TEMPERATURE, tFront); put(2, Metric.TEMPERATURE, tRear)

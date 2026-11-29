@@ -27,10 +27,20 @@ import javax.crypto.spec.GCMParameterSpec
  * call save()/pin() off the main thread where convenient (the bond step reads one PIN in place).
  */
 
-/** One scooter the rider added. [bleName] may be blank until Bluetooth access lets us read it. */
-data class SavedScooter(val mac: String, val bleName: String, val nickname: String, val hasPin: Boolean) {
+/**
+ * One scooter the rider added. [bleName] may be blank until Bluetooth access lets us read it.
+ * [brand]: every scooter saved before multi-brand (no stored brand) is Hero Vida. [model]: the
+ * model when the brand's driver reports one; null = unknown (every scooter saved before multi-brand).
+ */
+data class SavedScooter(
+    val mac: String, val bleName: String, val nickname: String, val hasPin: Boolean,
+    val brand: Brand = Brand.HERO_VIDA, val model: String? = null
+) {
     /** Subtitle under the nickname: the BLE name ("HMC_000000"), or the address while it is unknown. */
     val subtitle: String get() = bleName.ifBlank { mac }
+
+    /** This scooter as history (TelemetryStore) records it. */
+    val ref: ScooterRef get() = ScooterRef(mac, brand, model)
 }
 
 object Scooters {
@@ -38,9 +48,12 @@ object Scooters {
     private const val ORDER = "order"
     private const val ACTIVE = "active"
     private const val MIGRATED = "migrated20"
+    private const val MIGRATED_BRAND = "migratedBrand"
     private fun nameKey(mac: String) = "name.$mac"
     private fun nickKey(mac: String) = "nick.$mac"
     private fun pinKey(mac: String) = "pin.$mac"
+    private fun brandKey(mac: String) = "brand.$mac"
+    private fun modelKey(mac: String) = "model.$mac"
 
     /** 2.0's prefs (MainActivity/ScooterConnection): "mac" = last connected scooter, per-scooter unit scales. */
     private const val LEGACY_PREFS = "companion"
@@ -67,7 +80,9 @@ object Scooters {
                     mac = mac,
                     bleName = p.getString(nameKey(mac), null).orEmpty(),
                     nickname = PairingRules.nickname(p.getString(nickKey(mac), null)),
-                    hasPin = p.contains(pinKey(mac))
+                    hasPin = p.contains(pinKey(mac)),
+                    brand = Brand.of(p.getString(brandKey(mac), null)),
+                    model = p.getString(modelKey(mac), null)?.takeIf { it.isNotBlank() }
                 )
             }
             cache = list
@@ -80,6 +95,15 @@ object Scooters {
         val list = all(context)
         val mac = prefs(context).getString(ACTIVE, null)
         return list.firstOrNull { it.mac == mac } ?: list.firstOrNull()
+    }
+
+    /**
+     * The history scope of the saved scooter at [mac] (TelemetrySchema's legacy-row rule over every
+     * saved scooter); every scooter's history when [mac] is not saved.
+     */
+    fun historyScope(context: Context, mac: String?): HistoryScope {
+        val scooter = find(context, mac) ?: return HistoryScope.All
+        return TelemetrySchema.scope(scooter.ref, all(context).map { it.ref })
     }
 
     /** The saved scooter at [mac] (any MAC spelling), null when not saved. */
@@ -106,12 +130,18 @@ object Scooters {
      * existing PIN; a new PIN must be 4–8 digits and is sealed with the Keystore key (an invalid PIN
      * or a Keystore failure is logged and leaves the old PIN in place). The first saved scooter
      * becomes the active one. Returns false when nothing was saved or [pin] could not be sealed.
+     * A brand that pairs without a PIN never stores one. A stored brand other than Hero Vida is
+     * kept when [scooter] carries the default (forget the scooter to change its brand), so a
+     * careless save can never turn it into a PIN brand. A new scooter's brand is always written
+     * out; a null [SavedScooter.model] keeps the stored one.
      */
     fun save(context: Context, scooter: SavedScooter, pin: String?): Boolean {
         val mac = PairingRules.normalizeMac(scooter.mac)
         if (mac == null) { log("Scooter not saved: not a Bluetooth address"); return false }
+        val brand = if (scooter.brand != Brand.HERO_VIDA) scooter.brand else Brand.of(prefs(context).getString(brandKey(mac), null))
         val sealed: String? = when {
             pin == null -> null
+            BrandRegistry.of(brand).pairing !is PairingMethod.Pin -> { log("PIN not saved: this scooter pairs without one"); null }
             !PairingRules.isValidPin(pin) -> { log("PIN not saved: it must be ${PairingRules.PIN_MIN}–${PairingRules.PIN_MAX} digits"); null }
             else -> try { PinCipher.seal(pin, mac) } catch (e: Exception) {
                 log("PIN not saved: Android Keystore failed (${e.javaClass.simpleName})"); null
@@ -125,6 +155,8 @@ object Scooters {
             val name = scooter.bleName.trim()
             if (name.isNotEmpty() || !p.contains(nameKey(mac))) edit.putString(nameKey(mac), name)
             edit.putString(nickKey(mac), PairingRules.nickname(scooter.nickname))
+            if (scooter.brand != Brand.HERO_VIDA || !p.contains(brandKey(mac))) edit.putString(brandKey(mac), brand.id)
+            scooter.model?.trim()?.takeIf { it.isNotEmpty() }?.let { edit.putString(modelKey(mac), it) }
             if (sealed != null) edit.putString(pinKey(mac), sealed)
             if (p.getString(ACTIVE, null) == null) edit.putString(ACTIVE, mac)
             edit.apply()
@@ -171,7 +203,7 @@ object Scooters {
             val order = order(p)
             if (key !in order) return
             val rest = order - key
-            val edit = p.edit().remove(nameKey(key)).remove(nickKey(key)).remove(pinKey(key))
+            val edit = p.edit().remove(nameKey(key)).remove(nickKey(key)).remove(pinKey(key)).remove(brandKey(key)).remove(modelKey(key))
             if (rest.isEmpty()) edit.remove(ORDER) else edit.putString(ORDER, rest.joinToString(","))
             val current = p.getString(ACTIVE, null)
             val nextActive = if (current == key || current !in rest) rest.firstOrNull() else current
@@ -217,7 +249,23 @@ object Scooters {
             }
             p.edit().putBoolean(MIGRATED, true).apply()
         }
+        migrateBrands(p)
         for (scooter in all(context)) if (scooter.bleName.isBlank()) updateBleName(context, scooter.mac, bondedName(context, scooter.mac))
+    }
+
+    /**
+     * Once: writes Hero Vida explicitly for every scooter saved before multi-brand (no brand key).
+     * Reading a missing key already gives Hero Vida, so nothing visible changes; the explicit key
+     * keeps it so even if that default ever moves. Never changes a stored brand.
+     */
+    private fun migrateBrands(p: SharedPreferences) {
+        if (p.getBoolean(MIGRATED_BRAND, false)) return
+        synchronized(lock) {
+            val edit = p.edit()
+            for (mac in order(p)) if (!p.contains(brandKey(mac))) edit.putString(brandKey(mac), Brand.HERO_VIDA.id)
+            edit.putBoolean(MIGRATED_BRAND, true).apply()
+            cache = null
+        }
     }
 
     fun addListener(l: () -> Unit) { if (l !in listeners) listeners += l }

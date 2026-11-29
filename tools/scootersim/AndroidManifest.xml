@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- ScooterSim: a test-only scooter peripheral (BLE GATT server + advertiser) for two-emulator
+     tests of Ruta. Not part of Ruta's APK; Ruta's own manifest is unchanged. min/target SDK and
+     version are injected by tools/scootersim/build.sh (aapt2 link). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="dev.codesurgen.ruta.scootersim">
+
+    <!-- Android 12+: run the GATT server, set the adapter name, advertise. No scan, no location,
+         no network. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE"/>
+
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="true"/>
+
+    <application android:label="ScooterSim" android:allowBackup="false">
+        <activity
+            android:name="dev.codesurgen.ruta.scootersim.ScooterSimActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

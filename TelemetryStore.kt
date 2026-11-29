@@ -22,6 +22,8 @@ import kotlin.math.min
 class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(context.applicationContext ?: context, name, null, VERSION) {
     init { setWriteAheadLoggingEnabled(true) }
 
+    private val app: Context = context.applicationContext ?: context
+
     /** This is the demo history file, not the rider's. */
     val isDemo: Boolean = name == DEMO_NAME
 
@@ -38,11 +40,9 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
         return super.getWritableDatabase()
     }
 
+    /** [TelemetrySchema.CREATE]: v1 readings, v5 tables, v6 places_v, v8 scooter columns (same column order as an upgrade). */
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL("CREATE TABLE readings (id INTEGER PRIMARY KEY, session TEXT NOT NULL, time INTEGER NOT NULL, pack INTEGER NOT NULL, metric TEXT NOT NULL, value REAL NOT NULL)")
-        db.execSQL("CREATE INDEX readings_time ON readings(time)")
-        createV5(db)
-        addPlacesVersion(db)
+        TelemetrySchema.CREATE.forEach(db::execSQL)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -70,7 +70,7 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
             val soc = db.rawQuery("SELECT time,value FROM readings WHERE pack=0 AND metric='SOC' ORDER BY time", null).use { c ->
                 buildList { while (c.moveToNext()) add(ValueAt(c.getLong(0), c.getDouble(1))) }
             }
-            RideMath.chargeSessions(soc).forEach { putChargeSession(db, it) }
+            RideMath.chargeSessions(soc).forEach { putChargeSession(db, it, scooter = null) }
         }
         // v5 → v6 (2.1): pack 1 sends raw 0x0028 temperature placeholders (−39.6 °C in the ÷100 mode);
         // no real reading is below −30 °C. Temperatures are rounded to 0.01 °C (older rows carry float
@@ -81,6 +81,15 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
             db.execSQL("UPDATE readings SET value = ROUND(value, 2) WHERE metric='TEMPERATURE'")
             addPlacesVersion(db)
             DiagLog.append("History upgraded to v6: removed $placeholders placeholder temperature reading(s)")
+        }
+        // v7 → v8 (multi-brand): additive only, and last, so the fixes above only ever see legacy (Hero)
+        // rows. Existing rows keep scooter NULL (legacy, see TelemetrySchema's query rule); nothing is
+        // rewritten or backfilled and no preferences are read here. Data fixes after v8 must AND in
+        // TelemetrySchema.HERO_ROWS.
+        val v8 = TelemetrySchema.upgradeToV8(oldVersion)
+        if (v8.isNotEmpty()) {
+            v8.forEach(db::execSQL)
+            DiagLog.append("History upgraded to v8: rows now record their scooter")
         }
     }
 
@@ -104,23 +113,11 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
 
     /** rides.places_v: format of the stored place names; rows below [PLACES_VERSION] are looked up again. */
     private fun addPlacesVersion(db: SQLiteDatabase) {
-        db.execSQL("ALTER TABLE rides ADD COLUMN places_v INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(TelemetrySchema.ADD_PLACES_VERSION)
     }
 
     private fun createV5(db: SQLiteDatabase) {
-        db.execSQL("CREATE INDEX IF NOT EXISTS readings_series ON readings(pack, metric, time)")
-        // finished = 0 while recording; an unfinished ride left by a killed process is recovered from its points.
-        db.execSQL("CREATE TABLE IF NOT EXISTS rides (id INTEGER PRIMARY KEY, started INTEGER NOT NULL, ended INTEGER NOT NULL, " +
-            "start_lat REAL NOT NULL DEFAULT 0, start_lng REAL NOT NULL DEFAULT 0, end_lat REAL NOT NULL DEFAULT 0, end_lng REAL NOT NULL DEFAULT 0, " +
-            "start_place TEXT, end_place TEXT, distance_m REAL NOT NULL DEFAULT 0, duration_s INTEGER NOT NULL DEFAULT 0, " +
-            "moving_s INTEGER NOT NULL DEFAULT 0, peak_kmh REAL NOT NULL DEFAULT 0, avg_kmh REAL NOT NULL DEFAULT 0, " +
-            "soc_start REAL, soc_end REAL, finished INTEGER NOT NULL DEFAULT 0)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS rides_started ON rides(started)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS ride_points (ride INTEGER NOT NULL, time INTEGER NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL, " +
-            "speed REAL NOT NULL, distance REAL NOT NULL, accuracy REAL NOT NULL)")
-        db.execSQL("CREATE INDEX IF NOT EXISTS ride_points_ride ON ride_points(ride, time)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS charge_sessions (id INTEGER PRIMARY KEY, started INTEGER NOT NULL UNIQUE, ended INTEGER NOT NULL, " +
-            "soc_start REAL NOT NULL, soc_end REAL NOT NULL)")
+        TelemetrySchema.CREATE_V5.forEach(db::execSQL)
     }
 
     /** The shared instance is never closed (the service may still be writing); other instances close normally. */
@@ -136,6 +133,57 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
         super.close()
     }
 
+    // ------------------------------------------------------------------ scooter stamp (v8)
+
+    @Volatile private var scooter: ScooterRef? = null
+    /** Addresses whose `vehicles` row this instance has written (brand and model as last recorded). */
+    private val recorded = java.util.concurrent.ConcurrentHashMap<String, ScooterRef>()
+
+    /**
+     * The scooter new rows are stamped with from now on (MainActivity sets it on connect). No disk I/O:
+     * its `vehicles` row is written with the next stamped row.
+     */
+    fun useScooter(ref: ScooterRef?) {
+        val before = scooter
+        scooter = ref
+        if (before?.brand != ref?.brand) invalidateEfficiency() // The All-scope default follows the brand.
+    }
+
+    /**
+     * The scooter for a new row: the one set with [useScooter], else (a ride or charge recorded before
+     * any connect) the demo scooter in the demo file or the active saved scooter. Null only when none
+     * is saved: the row is then legacy, like rows from before v8.
+     */
+    private fun stampScooter(): ScooterRef? = scooter
+        ?: if (isDemo) Demo.scooter.ref else Scooters.active(app)?.let { ScooterRef(it.mac, it.brand, it.model) }
+
+    /**
+     * The QA simulator's scooter (Sim, `--es sim …`) is the one new rows would be stamped with: its
+     * readings, rides and charging sessions are not written, so simulated data never reaches the
+     * rider's history (every screen reads it across scooters). RideTracker also keeps its parked
+     * spot out of the rider's parking prefs.
+     */
+    fun simulated(): Boolean = !isDemo && Sim.isSimAddress(stampScooter()?.mac)
+
+    /** [stampScooter]'s address, after making sure its `vehicles` row exists (first stamp per process). */
+    private fun stamp(db: SQLiteDatabase): String? {
+        val ref = stampScooter() ?: return null
+        if (recorded[ref.mac] != ref) {
+            recordVehicle(db, ref)
+            recorded[ref.mac] = ref
+        }
+        return ref.mac
+    }
+
+    /** Adds [ref] to `vehicles` (first_seen kept) and records its brand, and its model when known. */
+    private fun recordVehicle(db: SQLiteDatabase, ref: ScooterRef) {
+        db.insertWithOnConflict("vehicles", null, ContentValues().apply {
+            put("mac", ref.mac); put("brand", ref.brand.id); put("model", ref.model); put("first_seen", System.currentTimeMillis())
+        }, SQLiteDatabase.CONFLICT_IGNORE)
+        db.update("vehicles", ContentValues().apply { put("brand", ref.brand.id); ref.model?.let { put("model", it) } },
+            "mac=?", arrayOf(ref.mac))
+    }
+
     // ------------------------------------------------------------------ readings
 
     private val lastSaved = mutableMapOf<Pair<Int, Metric>, Reading>()
@@ -144,11 +192,14 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
 
     /** Stores at most one reading per pack and metric every 30 s (health and status: on change or every 5 min). */
     @Synchronized fun save(reading: Reading) {
+        if (simulated()) return
         val key = reading.pack to reading.metric
         if (!due(lastSaved[key], reading)) return
-        writableDatabase.insertOrThrow("readings", null, ContentValues().apply {
+        val db = writableDatabase
+        val scooter = stamp(db)
+        db.insertOrThrow("readings", null, ContentValues().apply {
             put("session", session); put("time", reading.time); put("pack", reading.pack)
-            put("metric", reading.metric.name); put("value", reading.value)
+            put("metric", reading.metric.name); put("value", reading.value); put(TelemetrySchema.SCOOTER, scooter)
         })
         lastSaved[key] = reading
     }
@@ -176,51 +227,54 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
         db.delete("charge_sessions", "started < ?", arrayOf(rides))
     }
 
-    fun chargeHistory(pack: Int, since: Long): List<Reading> = readableDatabase.rawQuery(
-        "SELECT time,value FROM readings WHERE pack=? AND metric='SOC' AND time>=? ORDER BY time DESC LIMIT 8641",
-        arrayOf(pack.toString(), since.toString())
+    fun chargeHistory(pack: Int, since: Long, scope: HistoryScope = HistoryScope.All): List<Reading> = readableDatabase.rawQuery(
+        "SELECT time,value FROM readings WHERE pack=? AND metric='SOC' AND time>=?${TelemetrySchema.and(scope)} ORDER BY time DESC LIMIT 8641",
+        TelemetrySchema.args(scope, pack.toString(), since.toString())
     ).use { cursor -> buildList {
         while (cursor.moveToNext()) add(Reading(pack, Metric.SOC, cursor.getDouble(1), cursor.getLong(0)))
     }.reversed() }
 
     /**
      * [metric] on [pack] in [sinceMs, untilMs) averaged into at most [buckets] buckets (see
-     * [RideMath.downsample]): e.g. 24 h → 96, 7 d → 168, 30 d → 120 buckets.
+     * [RideMath.downsample]): e.g. 24 h → 96, 7 d → 168, 30 d → 120 buckets. [scope]: every scooter by default.
      */
-    fun history(metric: Metric, pack: Int, sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis()): List<BucketPoint> {
+    fun history(metric: Metric, pack: Int, sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis(),
+                scope: HistoryScope = HistoryScope.All): List<BucketPoint> {
         if (buckets <= 0 || untilMs <= sinceMs) return emptyList()
         val width = RideMath.bucketWidth(sinceMs, untilMs, buckets)
         return readableDatabase.rawQuery(
             "SELECT (time - $sinceMs) / $width AS b, AVG(value), MIN(value), MAX(value), COUNT(*) FROM readings " +
-                "WHERE pack=? AND metric=? AND time>=? AND time<? GROUP BY b ORDER BY b",
-            arrayOf(pack.toString(), metric.name, sinceMs.toString(), untilMs.toString())
+                "WHERE pack=? AND metric=? AND time>=? AND time<?${TelemetrySchema.and(scope)} GROUP BY b ORDER BY b",
+            TelemetrySchema.args(scope, pack.toString(), metric.name, sinceMs.toString(), untilMs.toString())
         ).use { c -> buildList {
             while (c.moveToNext()) add(BucketPoint(sinceMs + c.getLong(0) * width + width / 2, c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getInt(4)))
         } }
     }
 
     /** Temperature history per pack (0 = scooter, 1, 2); packs without readings are absent. */
-    fun temperatureTrend(sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis()): Map<Int, List<BucketPoint>> =
-        (0..2).associateWith { history(Metric.TEMPERATURE, it, sinceMs, buckets, untilMs) }.filterValues { it.isNotEmpty() }
+    fun temperatureTrend(sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis(), scope: HistoryScope = HistoryScope.All): Map<Int, List<BucketPoint>> =
+        (0..2).associateWith { history(Metric.TEMPERATURE, it, sinceMs, buckets, untilMs, scope) }.filterValues { it.isNotEmpty() }
 
     /** Pack balance: avg = pack 1 − pack 2 charge (points) in buckets where both packs reported; min/max equal avg. */
-    fun packBalance(sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis()): List<BucketPoint> {
-        val two = history(Metric.SOC, 2, sinceMs, buckets, untilMs).associateBy { it.time }
-        return history(Metric.SOC, 1, sinceMs, buckets, untilMs).mapNotNull { one ->
+    fun packBalance(sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis(), scope: HistoryScope = HistoryScope.All): List<BucketPoint> {
+        val two = history(Metric.SOC, 2, sinceMs, buckets, untilMs, scope).associateBy { it.time }
+        return history(Metric.SOC, 1, sinceMs, buckets, untilMs, scope).mapNotNull { one ->
             two[one.time]?.let { val diff = one.avg - it.avg; BucketPoint(one.time, diff, diff, diff, min(one.count, it.count)) }
         }
     }
 
     /** Most recent stored reading, or null. */
-    fun latest(metric: Metric, pack: Int): Reading? = readableDatabase.rawQuery(
-        "SELECT time,value FROM readings WHERE pack=? AND metric=? ORDER BY time DESC LIMIT 1", arrayOf(pack.toString(), metric.name)
+    fun latest(metric: Metric, pack: Int, scope: HistoryScope = HistoryScope.All): Reading? = readableDatabase.rawQuery(
+        "SELECT time,value FROM readings WHERE pack=? AND metric=?${TelemetrySchema.and(scope)} ORDER BY time DESC LIMIT 1",
+        TelemetrySchema.args(scope, pack.toString(), metric.name)
     ).use { c -> if (c.moveToFirst()) Reading(pack, metric, c.getDouble(1), c.getLong(0)) else null }
 
     // ------------------------------------------------------------------ rides (read)
 
     /** Finished rides, newest first. */
-    fun rides(limit: Int = 100, sinceMs: Long = 0): List<Ride> = readableDatabase.rawQuery(
-        "SELECT $RIDE_COLUMNS FROM rides WHERE finished=1 AND started>=? ORDER BY started DESC LIMIT $limit", arrayOf(sinceMs.toString())
+    fun rides(limit: Int = 100, sinceMs: Long = 0, scope: HistoryScope = HistoryScope.All): List<Ride> = readableDatabase.rawQuery(
+        "SELECT $RIDE_COLUMNS FROM rides WHERE finished=1 AND started>=?${TelemetrySchema.and(scope)} ORDER BY started DESC LIMIT $limit",
+        TelemetrySchema.args(scope, sinceMs.toString())
     ).use { c -> buildList { while (c.moveToNext()) add(c.ride()) } }
 
     fun ride(id: Long): Ride? = readableDatabase.rawQuery(
@@ -234,69 +288,89 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
         while (c.moveToNext()) add(RidePoint(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getDouble(4), c.getDouble(5)))
     } }
 
-    fun rideStats(sinceMs: Long = 0): RideStats = RideMath.stats(rides(Int.MAX_VALUE, sinceMs))
+    fun rideStats(sinceMs: Long = 0, scope: HistoryScope = HistoryScope.All): RideStats = RideMath.stats(rides(Int.MAX_VALUE, sinceMs, scope))
 
     /**
      * Metres ridden in finished rides that started at or after [startMs] (e.g. local midnight for
      * Home's "Today"); a ride still recording is not included. 0 on no rides.
      */
-    fun distanceSince(startMs: Long): Double = readableDatabase.rawQuery(
-        "SELECT TOTAL(distance_m) FROM rides WHERE finished=1 AND started>=?", arrayOf(startMs.toString())
+    fun distanceSince(startMs: Long, scope: HistoryScope = HistoryScope.All): Double = readableDatabase.rawQuery(
+        "SELECT TOTAL(distance_m) FROM rides WHERE finished=1 AND started>=?${TelemetrySchema.and(scope)}", TelemetrySchema.args(scope, startMs.toString())
     ).use { c -> if (c.moveToFirst()) c.getDouble(0) else 0.0 }
 
     // ------------------------------------------------------------------ range
 
-    @Volatile private var learned: RangeEfficiency? = null
+    /** Per scope: the learned efficiency (cleared whenever rides change). */
+    private val learned = java.util.concurrent.ConcurrentHashMap<HistoryScope, RangeEfficiency>()
     private val efficiencyGeneration = java.util.concurrent.atomic.AtomicInteger()
 
     /**
-     * The efficiency the range estimate uses ([RangeModel.efficiency] over stored rides ≥ 3 km that used
-     * ≥ 2 points): learned, or the default with [RangeEfficiency.learned] = false ("est.") without such
-     * rides or on a storage error. Show exactly this (or [RangeEstimate.kmPerPercent]) as Efficiency.
-     * Disk I/O on the first call and after rides change; cached otherwise.
+     * The brand whose range defaults (RangeModel via [BrandProfile]) apply to [scope]: the scope's
+     * scooter, else the stamped one, else Hero Vida (today's values).
      */
-    fun efficiency(): RangeEfficiency {
-        learned?.let { return it }
+    private fun profile(scope: HistoryScope): BrandProfile =
+        BrandRegistry.of((scope as? HistoryScope.Scooter)?.ref?.brand ?: scooter?.brand ?: Brand.HERO_VIDA)
+
+    /**
+     * The efficiency the range estimate uses ([RangeModel.efficiency] over stored rides ≥ 3 km that used
+     * ≥ 2 points, in [scope]): learned, or the brand's default with [RangeEfficiency.learned] = false
+     * ("est.") without such rides or on a storage error. Show exactly this (or [RangeEstimate.kmPerPercent])
+     * as Efficiency. Disk I/O on the first call and after rides change; cached otherwise.
+     */
+    fun efficiency(scope: HistoryScope = HistoryScope.All): RangeEfficiency {
+        learned[scope]?.let { return it }
         val generation = efficiencyGeneration.get()
+        val profile = profile(scope)
         return try {
             // Literals, not bound strings: a text parameter never compares numerically with an expression.
             val rides = readableDatabase.rawQuery(
                 "SELECT $RIDE_COLUMNS FROM rides WHERE finished=1 AND distance_m >= ${RangeModel.LEARN_MIN_KM * 1000} " +
-                    "AND soc_start IS NOT NULL AND soc_end IS NOT NULL AND soc_start - soc_end >= ${RangeModel.LEARN_MIN_USED_PERCENT} ORDER BY started",
-                null
+                    "AND soc_start IS NOT NULL AND soc_end IS NOT NULL AND soc_start - soc_end >= ${RangeModel.LEARN_MIN_USED_PERCENT}" +
+                    "${TelemetrySchema.and(scope)} ORDER BY started",
+                TelemetrySchema.where(scope)?.args?.toTypedArray()
             ).use { c -> buildList { while (c.moveToNext()) add(c.ride()) } }
-            RangeModel.efficiency(rides).also { if (efficiencyGeneration.get() == generation) learned = it }
+            RangeModel.efficiency(rides, profile).also { if (efficiencyGeneration.get() == generation) learned[scope] = it }
         } catch (_: Exception) {
-            RangeEfficiency.DEFAULT
+            RangeEfficiency.defaultFor(profile)
         }
     }
 
     /** Learned km per charge point: [efficiency]'s value (same disk I/O and caching). */
-    fun kmPerPercent(): Double = efficiency().kmPerPercent
+    fun kmPerPercent(scope: HistoryScope = HistoryScope.All): Double = efficiency(scope).kmPerPercent
 
-    /** The last [efficiency] result without disk I/O (safe on the main thread); the default until computed. */
-    val cachedEfficiency: RangeEfficiency get() = learned ?: RangeEfficiency.DEFAULT
+    /** The last [efficiency] result (every scooter) without disk I/O (safe on the main thread); the default until computed. */
+    val cachedEfficiency: RangeEfficiency get() = learned[HistoryScope.All] ?: RangeEfficiency.defaultFor(profile(HistoryScope.All))
 
     /** [cachedEfficiency]'s value. */
     val cachedKmPerPercent: Double get() = cachedEfficiency.kmPerPercent
 
-    private fun invalidateEfficiency() { efficiencyGeneration.incrementAndGet(); learned = null }
+    private fun invalidateEfficiency() { efficiencyGeneration.incrementAndGet(); learned.clear() }
 
     /** Estimated range history in km: pack-0 charge [history] × the current [kmPerPercent]. */
-    fun rangeHistory(sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis()): List<BucketPoint> =
-        RangeModel.series(history(Metric.SOC, 0, sinceMs, buckets, untilMs), kmPerPercent())
+    fun rangeHistory(sinceMs: Long, buckets: Int, untilMs: Long = System.currentTimeMillis(), scope: HistoryScope = HistoryScope.All): List<BucketPoint> =
+        RangeModel.series(history(Metric.SOC, 0, sinceMs, buckets, untilMs, scope), kmPerPercent(scope))
 
     /** Charging sessions, newest first (an in-progress session appears with its latest progress). */
-    fun chargeSessions(limit: Int = 50, sinceMs: Long = 0): List<ChargeSession> = readableDatabase.rawQuery(
-        "SELECT started,ended,soc_start,soc_end,id FROM charge_sessions WHERE started>=? ORDER BY started DESC LIMIT $limit", arrayOf(sinceMs.toString())
+    fun chargeSessions(limit: Int = 50, sinceMs: Long = 0, scope: HistoryScope = HistoryScope.All): List<ChargeSession> = readableDatabase.rawQuery(
+        "SELECT started,ended,soc_start,soc_end,id FROM charge_sessions WHERE started>=?${TelemetrySchema.and(scope)} ORDER BY started DESC LIMIT $limit",
+        TelemetrySchema.args(scope, sinceMs.toString())
     ).use { c -> buildList { while (c.moveToNext()) add(ChargeSession(c.getLong(0), c.getLong(1), c.getDouble(2), c.getDouble(3), c.getLong(4))) } }
 
     // ------------------------------------------------------------------ rides (write; used by RideTracker)
 
-    /** Opens an unfinished ride row and returns its id. */
-    fun beginRide(start: Long, socStart: Double?): Long = writableDatabase.insertOrThrow("rides", null, ContentValues().apply {
-        put("started", start); put("ended", start); put("soc_start", socStart); put("finished", 0); put("places_v", PLACES_VERSION)
-    })
+    /**
+     * Opens an unfinished ride row stamped with the scooter (its points inherit it) and returns its id;
+     * -1 (nothing stored, RideTracker then saves nothing of it) while the simulator is the scooter.
+     */
+    fun beginRide(start: Long, socStart: Double?): Long {
+        if (simulated()) return -1L
+        val db = writableDatabase
+        val scooter = stamp(db)
+        return db.insertOrThrow("rides", null, ContentValues().apply {
+            put("started", start); put("ended", start); put("soc_start", socStart); put("finished", 0); put("places_v", PLACES_VERSION)
+            put(TelemetrySchema.SCOOTER, scooter)
+        })
+    }
 
     fun appendRidePoints(rideId: Long, points: List<RidePoint>, socStart: Double?, socLatest: Double?) {
         val db = writableDatabase
@@ -376,13 +450,19 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
     ).use { c -> buildList { while (c.moveToNext()) add(c.ride()) } }
 
     /** Inserts or replaces the session with the same start (an in-progress or resumed session updates in place). */
-    fun saveChargeSession(session: ChargeSession): Long = putChargeSession(writableDatabase, session)
+    fun saveChargeSession(session: ChargeSession): Long =
+        if (simulated()) -1L else writableDatabase.let { db -> putChargeSession(db, session, stamp(db)) }
 
     /** Removes the session that started at [start] (demo mode: its live charging session when the scenario ends). */
     fun deleteChargeSession(start: Long): Int = writableDatabase.delete("charge_sessions", "started=?", arrayOf(start.toString()))
 
-    private fun putChargeSession(db: SQLiteDatabase, s: ChargeSession): Long = db.insertWithOnConflict("charge_sessions", null, ContentValues().apply {
+    /**
+     * [scooter] null leaves the column out: the v4 → v5 upgrade recovers legacy sessions before v8 has
+     * added it. A replaced session takes the new stamp.
+     */
+    private fun putChargeSession(db: SQLiteDatabase, s: ChargeSession, scooter: String?): Long = db.insertWithOnConflict("charge_sessions", null, ContentValues().apply {
         put("started", s.start); put("ended", s.end); put("soc_start", s.socStart); put("soc_end", s.socEnd)
+        scooter?.let { put(TelemetrySchema.SCOOTER, it) }
     }, SQLiteDatabase.CONFLICT_REPLACE)
 
     private fun Cursor.ride() = Ride(
@@ -408,9 +488,11 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
         val db = writableDatabase
         db.beginTransaction()
         try {
-            for (table in listOf("readings", "ride_points", "rides", "charge_sessions")) db.delete(table, null, null)
+            for (table in listOf("readings", "ride_points", "rides", "charge_sessions", "vehicles")) db.delete(table, null, null)
+            recorded.clear()
+            val scooter = stamp(db) ?: DemoData.DEVICE_MAC // Every demo row belongs to the demo scooter (Demo.scooter).
             val ride = db.compileStatement("INSERT INTO rides (id,started,ended,start_lat,start_lng,end_lat,end_lng,start_place,end_place," +
-                "distance_m,duration_s,moving_s,peak_kmh,avg_kmh,soc_start,soc_end,finished,places_v) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,$PLACES_VERSION)")
+                "distance_m,duration_s,moving_s,peak_kmh,avg_kmh,soc_start,soc_end,finished,places_v,scooter) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1,$PLACES_VERSION,?)")
             val point = db.compileStatement("INSERT INTO ride_points (ride,time,lat,lng,speed,distance,accuracy) VALUES (?,?,?,?,?,?,?)")
             for ((r, points) in history.rides) {
                 ride.clearBindings()
@@ -422,6 +504,7 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
                 ride.bindDouble(13, r.peakKmh); ride.bindDouble(14, r.avgKmh)
                 r.socStart?.let { ride.bindDouble(15, it) } ?: ride.bindNull(15)
                 r.socEnd?.let { ride.bindDouble(16, it) } ?: ride.bindNull(16)
+                ride.bindString(17, scooter)
                 ride.executeInsert()
                 for (p in points) {
                     point.bindLong(1, r.id); point.bindLong(2, p.time); point.bindDouble(3, p.lat); point.bindDouble(4, p.lng)
@@ -429,10 +512,11 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
                     point.executeInsert()
                 }
             }
-            history.charges.forEach { putChargeSession(db, it) }
-            val reading = db.compileStatement("INSERT INTO readings (session,time,pack,metric,value) VALUES ('demo',?,?,?,?)")
+            history.charges.forEach { putChargeSession(db, it, scooter) }
+            val reading = db.compileStatement("INSERT INTO readings (session,time,pack,metric,value,scooter) VALUES ('demo',?,?,?,?,?)")
             history.forEachReading { r ->
                 reading.bindLong(1, r.time); reading.bindLong(2, r.pack.toLong()); reading.bindString(3, r.metric.name); reading.bindDouble(4, r.value)
+                reading.bindString(5, scooter)
                 reading.executeInsert()
             }
             db.setTransactionSuccessful()
@@ -441,25 +525,40 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
 
     // ------------------------------------------------------------------ export
 
-    /** Readings (unchanged layout), then a rides section and a charging-sessions section, separated by blank lines. */
+    /**
+     * Readings, then a rides section and a charging-sessions section, separated by blank lines. Every
+     * section keeps its earlier columns and appends [TelemetrySchema.CSV_COLUMNS] (scooter, brand, model).
+     */
     fun exportCsv(output: OutputStream) = output.bufferedWriter().use { writer ->
-        writer.write("session,timestamp_utc_ms,pack,metric,value,unit\n")
-        readableDatabase.rawQuery("SELECT session,time,pack,metric,value FROM readings ORDER BY time,id", null).use { cursor ->
+        val db = readableDatabase
+        val vehicles = db.rawQuery("SELECT mac,brand,model FROM vehicles", null).use { c ->
+            buildMap { while (c.moveToNext()) c.getString(0).let { put(it, VehicleRow(it, c.getString(1), if (c.isNull(2)) null else c.getString(2))) } }
+        }
+        fun brand(scooter: String?) = "," + TelemetrySchema.csvValues(scooter, vehicles).joinToString(",") { csv(it) }
+        fun scooters(table: String): Map<Long, String?> = db.rawQuery("SELECT id,scooter FROM $table", null).use { c ->
+            buildMap { while (c.moveToNext()) put(c.getLong(0), if (c.isNull(1)) null else c.getString(1)) }
+        }
+        val extra = "," + TelemetrySchema.CSV_COLUMNS.joinToString(",")
+        writer.write("session,timestamp_utc_ms,pack,metric,value,unit$extra\n")
+        db.rawQuery("SELECT session,time,pack,metric,value,scooter FROM readings ORDER BY time,id", null).use { cursor ->
             while (cursor.moveToNext()) {
                 val unit = Metric.entries.firstOrNull { it.name == cursor.getString(3) }?.unit.orEmpty()
-                writer.write("${cursor.getString(0)},${cursor.getLong(1)},${cursor.getInt(2)},${cursor.getString(3)},${cursor.getDouble(4)},$unit\n")
+                val scooter = if (cursor.isNull(5)) null else cursor.getString(5)
+                writer.write("${cursor.getString(0)},${cursor.getLong(1)},${cursor.getInt(2)},${cursor.getString(3)},${cursor.getDouble(4)},$unit${brand(scooter)}\n")
             }
         }
         writer.write("\nride_id,start_utc_ms,end_utc_ms,start_place,end_place,start_lat,start_lng,end_lat,end_lng," +
-            "distance_m,duration_s,moving_s,peak_kmh,avg_kmh,soc_start,soc_end,km_per_percent\n")
+            "distance_m,duration_s,moving_s,peak_kmh,avg_kmh,soc_start,soc_end,km_per_percent$extra\n")
+        val rideScooters = scooters("rides")
         rides(Int.MAX_VALUE).asReversed().forEach { r ->
             writer.write(listOf(r.id, r.start, r.end, csv(r.startLabel), csv(r.endLabel), r.startLat, r.startLng, r.endLat, r.endLng,
                 number(r.distanceM, 0), r.durationS, r.movingS, number(r.peakKmh), number(r.avgKmh),
-                r.socStart ?: "", r.socEnd ?: "", r.kmPerPercent?.let { number(it, 2) } ?: "").joinToString(",") + "\n")
+                r.socStart ?: "", r.socEnd ?: "", r.kmPerPercent?.let { number(it, 2) } ?: "").joinToString(",") + brand(rideScooters[r.id]) + "\n")
         }
-        writer.write("\ncharge_session_id,start_utc_ms,end_utc_ms,soc_start,soc_end,duration_s,percent_per_hour\n")
+        writer.write("\ncharge_session_id,start_utc_ms,end_utc_ms,soc_start,soc_end,duration_s,percent_per_hour$extra\n")
+        val chargeScooters = scooters("charge_sessions")
         chargeSessions(Int.MAX_VALUE).asReversed().forEach { s ->
-            writer.write("${s.id},${s.start},${s.end},${s.socStart},${s.socEnd},${s.durationS},${number(s.percentPerHour)}\n")
+            writer.write("${s.id},${s.start},${s.end},${s.socStart},${s.socEnd},${s.durationS},${number(s.percentPerHour)}${brand(chargeScooters[s.id])}\n")
         }
     }
 
@@ -467,7 +566,8 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
 
     companion object {
         const val NAME = "vida_telemetry.db"
-        const val VERSION = 7
+        /** v8: rows record their scooter ([TelemetrySchema]). */
+        const val VERSION = TelemetrySchema.VERSION
         /** Format of rides.start_place/end_place: 0 = 2.0 "Area, City"; 1 = 2.1 "Street, Area" ([RideMath.placeLabel]). */
         const val PLACES_VERSION = 1
         const val READINGS_DAYS = 30L

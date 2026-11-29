@@ -83,6 +83,40 @@ object NavTurn {
 }
 
 /**
+ * Hero turn symbol ↔ neutral [Maneuver], one row per [NavTurn] code (so the mapping round-trips).
+ * ROUNDABOUT_LEFT is the clockwise roundabout (MapsNavigationParser's default for India).
+ */
+private val HERO_MANEUVERS: List<Pair<Int, Maneuver>> = listOf(
+    NavTurn.WRONG_WAY to Maneuver.WRONG_WAY, NavTurn.SLIGHT_LEFT to Maneuver.SLIGHT_LEFT,
+    NavTurn.SLIGHT_RIGHT to Maneuver.SLIGHT_RIGHT, NavTurn.SHARP_LEFT to Maneuver.SHARP_LEFT,
+    NavTurn.SHARP_RIGHT to Maneuver.SHARP_RIGHT, NavTurn.STRAIGHT to Maneuver.STRAIGHT,
+    NavTurn.DESTINATION to Maneuver.DESTINATION, NavTurn.LEFT to Maneuver.LEFT, NavTurn.RIGHT to Maneuver.RIGHT,
+    NavTurn.RAMP_LEFT to Maneuver.RAMP_LEFT, NavTurn.RAMP_RIGHT to Maneuver.RAMP_RIGHT,
+    NavTurn.ROUNDABOUT_RIGHT to Maneuver.ROUNDABOUT_COUNTERCLOCKWISE,
+    NavTurn.U_TURN_LEFT to Maneuver.U_TURN_LEFT, NavTurn.U_TURN_RIGHT to Maneuver.U_TURN_RIGHT,
+    NavTurn.FORK_LEFT to Maneuver.FORK_LEFT, NavTurn.FORK_RIGHT to Maneuver.FORK_RIGHT,
+    NavTurn.FERRY_TRAIN to Maneuver.FERRY_TRAIN, NavTurn.ROUNDABOUT_LEFT to Maneuver.ROUNDABOUT_OTHER,
+    NavTurn.MERGE to Maneuver.MERGE, NavTurn.KEEP_RIGHT to Maneuver.KEEP_RIGHT,
+    NavTurn.FERRY to Maneuver.FERRY, NavTurn.KEEP_LEFT to Maneuver.KEEP_LEFT
+)
+
+/** Every Hero turn symbol code, in [NavTurn] order of the table above. */
+val HERO_TURN_CODES: List<Int> get() = HERO_MANEUVERS.map { it.first }
+
+/** Hero symbol [code] → [Maneuver]; [Maneuver.UNKNOWN] for codes Ruta does not know. */
+fun Maneuver.Companion.fromHero(code: Int): Maneuver = HERO_MANEUVERS.firstOrNull { it.first == code }?.second ?: Maneuver.UNKNOWN
+
+/** The maneuvers the Hero display has a symbol of its own for. */
+fun Maneuver.Companion.heroSymbols(): Set<Maneuver> = HERO_MANEUVERS.map { it.second }.toSet()
+
+/** [Maneuver] → Hero symbol code; maneuvers without one fall back to the nearest symbol. */
+fun Maneuver.toHero(): Int = HERO_MANEUVERS.firstOrNull { it.second == this }?.first ?: when (this) {
+    Maneuver.ROUNDABOUT_1, Maneuver.ROUNDABOUT_2, Maneuver.ROUNDABOUT_3, Maneuver.ROUNDABOUT_4,
+    Maneuver.ROUNDABOUT_5, Maneuver.ROUNDABOUT_6, Maneuver.ROUNDABOUT_7 -> NavTurn.ROUNDABOUT_LEFT
+    else -> NavTurn.STRAIGHT // DEPART, UNKNOWN.
+}
+
+/**
  * One turn-by-turn update for characteristic 0x0303 (27 bytes, written with response): turn
  * distance in metres below 1 km, else tenths of a km; remaining distance always tenths of a km;
  * arrival clock in 12-hour form with an AM/PM flag; roundabout exit and speed limit 0. Layout in
@@ -433,13 +467,36 @@ class HardControlDebouncer(private val windowMs: Long = 300) {
     }
 }
 
-data class TcuInfo(val imei: String, val vin: String, val firmware: String, val bleProtocol: String, val hardware: String)
+/** The neutral handlebar action for a Hero 0x0306 event; null = no action (voice cancel is ignored). */
+fun HardControlEvent.toAction(): HandlebarAction? = when (this) {
+    HardControlEvent.CALL_ACCEPT -> HandlebarAction.ANSWER
+    HardControlEvent.CALL_REJECT -> HandlebarAction.REJECT
+    HardControlEvent.CALL_VOLUME_UP, HardControlEvent.MUSIC_VOLUME_UP -> HandlebarAction.VOLUME_UP
+    HardControlEvent.CALL_VOLUME_DOWN, HardControlEvent.MUSIC_VOLUME_DOWN -> HandlebarAction.VOLUME_DOWN
+    HardControlEvent.MUSIC_PLAY_PAUSE -> HandlebarAction.PLAY_PAUSE
+    HardControlEvent.MUSIC_NEXT -> HandlebarAction.NEXT
+    HardControlEvent.MUSIC_PREVIOUS -> HandlebarAction.PREVIOUS
+    HardControlEvent.MUSIC_MUTE -> HandlebarAction.MUTE
+    HardControlEvent.VOICE_START -> HandlebarAction.ASSISTANT
+    HardControlEvent.VOICE_CANCEL -> null
+}
+
+data class TcuInfo(val imei: String, val vin: String, val firmware: String, val bleProtocol: String, val hardware: String) {
+    /** Neutral info: never the IMEI or VIN. */
+    fun toScooterInfo() = ScooterInfo(firmware = firmware, hardware = hardware, protocol = bleProtocol)
+}
 
 data class VehicleState(
     val ignitionOn: Boolean, val immobilised: Boolean, val handleLocked: Boolean,
     val rideMode: Int, val regenLevel: Int, val accelerationLevel: Int, val speedLimit: Int,
     val time: Long
-)
+) {
+    /** Neutral status. Speed limit 0 = none; the raw ride-mode code stays in the Hero driver. */
+    fun toStatus() = VehicleStatus(
+        ignitionOn = ignitionOn, handleLocked = handleLocked, immobilised = immobilised,
+        speedLimitKmh = speedLimit.takeIf { it > 0 }
+    )
+}
 
 /** Raw service-four BMS frame (tag 1); field order in docs/PROTOCOL.md, units inferred by [BmsDecoder]. */
 data class BmsFrame(

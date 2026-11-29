@@ -26,16 +26,6 @@ import android.bluetooth.BluetoothAdapter
 import java.util.ArrayDeque
 import java.util.UUID
 
-enum class LinkPhase { IDLE, CONNECTING, READY }
-
-/**
- * What the UI may claim about the cluster's music (0x0304/0x0305) or call (0x0301/0x0302) lines.
- * A queued write proves nothing: SHOWING needs the TCU's acknowledgement of the latest completed
- * write; REJECTED means that write finally failed. IDLE = nothing to show (no music session, no
- * call, or music hidden during a call); OFF = turned off in Ruta.
- */
-enum class ClusterFeed { UNAVAILABLE, OFF, IDLE, SENDING, SHOWING, REJECTED }
-
 /**
  * Direct GATT client for the scooter's telematics unit (TCU); sequence in docs/PROTOCOL.md:
  * connect (LE) → bond if needed → ~1 s → discover → MTU → stage A (TCU heartbeat notify, TCU
@@ -194,12 +184,12 @@ class ScooterConnection(
 
     private fun permitted() = permissions().all { activity.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 
-    /** Bonded Hero scooters (name starts with HMC), as name to address. */
+    /** Bonded Hero scooters (name starts with HMC, [BrandRegistry.bondedBrand]), as name to address. */
     fun bondedScooters(): List<Pair<String, String>> {
         if (!permitted()) return emptyList()
         val adapter = manager?.adapter ?: return emptyList()
         return runCatching {
-            adapter.bondedDevices.orEmpty().filter { it.name.orEmpty().startsWith("HMC", ignoreCase = true) }
+            adapter.bondedDevices.orEmpty().filter { BrandRegistry.bondedBrand(it.name, experimentalOn = false) != null }
                 .map { (it.name ?: it.address) to it.address }
         }.getOrDefault(emptyList())
     }

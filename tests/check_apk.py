@@ -2,8 +2,8 @@
 icon, logcat tag, no pre-rename names), resources (Material Symbols icons, licence notice, theme),
 signing, alignment.
 
-Usage: python3 tests/check_apk.py dist/ruta-1.0.2.apk   (build.sh runs it on build/signed.apk)
-       python3 tests/check_apk.py --unsigned dist/ruta-1.0.2-unsigned.apk   (bash build.sh --unsigned:
+Usage: python3 tests/check_apk.py dist/ruta-1.1.0.apk   (build.sh runs it on build/signed.apk)
+       python3 tests/check_apk.py --unsigned dist/ruta-1.1.0-unsigned.apk   (bash build.sh --unsigned:
        everything except the signature; the APK must carry none, F-Droid signs it)
 Artifact verification only; it does not replace installing and launching on the phone.
 """
@@ -19,7 +19,7 @@ PACKAGE = "dev.codesurgen.ruta"
 CODE_PACKAGE = "dev.codesurgen.ruta"   # Kotlin package of the components
 LABEL = "Ruta"
 LISTENER_LABEL = "Ruta directions & music"   # Settings > Notification access
-VERSION_CODE, VERSION_NAME = "102", "1.0.2"
+VERSION_CODE, VERSION_NAME = "110", "1.1.0"
 APK_FILE = f"ruta-{VERSION_NAME}.apk"  # what build.sh publishes to dist/
 UNSIGNED_APK_FILE = f"ruta-{VERSION_NAME}-unsigned.apk"  # bash build.sh --unsigned
 APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"  # v2/v3 signing block; META-INF/ holds v1 (not used)

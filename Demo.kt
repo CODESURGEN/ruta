@@ -96,8 +96,12 @@ object Demo {
 
     // ------------------------------------------------------------------ Host values
 
-    /** The demo scooter (Home's title "Demo scooter", subtitle "Simulated data"; never a real device). */
-    val scooter = SavedScooter(DemoData.DEVICE_MAC, DemoData.DEVICE_NAME, DemoData.SCOOTER_NAME, hasPin = false)
+    /** The simulated scooter's brand: the scenario's (Hero Vida while demo mode is off). */
+    val profile: BrandProfile get() = scenario?.profile ?: HeroVidaProfile
+
+    /** The demo scooter (Home's title "Demo scooter", subtitle "Simulated data"; never a real device), of [profile]'s brand. */
+    val scooter: SavedScooter
+        get() = SavedScooter(DemoData.DEVICE_MAC, DemoData.DEVICE_NAME, DemoData.SCOOTER_NAME, hasPin = false, brand = profile.brand)
 
     fun link(live: DemoLive): LinkStatus = LinkStatus(
         phase = if (live.linked) LinkPhase.READY else LinkPhase.IDLE,
@@ -109,6 +113,7 @@ object Demo {
 
     /** BMS readings as the decoder would report them; last-known (and so dimmed) while parked. */
     fun reading(live: DemoLive, pack: Int, metric: Metric, now: Long): Reading? {
+        if (!CapsUi.reports(profile.caps, pack, metric)) return null
         val value = when (metric) {
             Metric.SOC -> when (pack) { 0 -> live.soc; 1 -> live.socFront; 2 -> live.socRear; else -> null }
             Metric.HEALTH -> when (pack) { 0 -> live.health; 1 -> live.healthFront; 2 -> live.healthRear; else -> null }

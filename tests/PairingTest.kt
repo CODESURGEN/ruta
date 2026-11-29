@@ -34,6 +34,11 @@ private fun nicknames() {
     val long = PairingRules.nickname("A very long scooter nickname indeed")
     check(long.length <= PairingRules.NICKNAME_MAX && long == "A very long scooter nick")
     check(PairingRules.nickname("x".repeat(30)).length == 24)
+    // A newly added scooter never repeats a saved nickname (re-added iQube on a new address: rows stay distinguishable).
+    check(PairingRules.uniqueNickname("My scooter", emptyList()) == "My scooter")
+    check(PairingRules.uniqueNickname("My scooter", listOf("my scooter")) == "My scooter 2")
+    check(PairingRules.uniqueNickname("My scooter", listOf("My scooter", "My scooter 2")) == "My scooter 3")
+    check(PairingRules.uniqueNickname("x".repeat(24), listOf("x".repeat(24))).let { it.length == 24 && it.endsWith(" 2") })
 }
 
 private fun macs() {
@@ -163,7 +168,7 @@ private fun failureCopy() {
     check(r.failureTitle(PairingFailure.WRONG_PIN) == "Scooter didn't accept this PIN")
     check(r.failureHint(PairingFailure.WRONG_PIN) == "Open the Vida app and copy the PIN it shows now")
     check(r.failureTitle(PairingFailure.NO_PIN_REQUEST) == "Pairing didn't finish")
-    check(r.failureHint(PairingFailure.NO_PIN_REQUEST) == "If Android asked for a PIN, type it there. Close the Vida app and try again")
+    check(r.failureHint(PairingFailure.NO_PIN_REQUEST) == "If Android showed a pairing request, accept it there (type the PIN if it asks for one). Close the Vida app and try again")
     check(r.failureTitle(PairingFailure.STALE_BOND) == "Old Bluetooth pairing")
     check(r.failureHint(PairingFailure.STALE_BOND, "HMC_000000") == "Forget HMC_000000 in Bluetooth settings, then pair again")
     check(r.failureHint(PairingFailure.STALE_BOND, " ") == "Forget the scooter in Bluetooth settings, then pair again")

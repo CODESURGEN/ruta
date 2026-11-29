@@ -367,14 +367,23 @@ class InsightsScreen(private val host: Host) : Screen {
             listOf(s.charge, s.health, s.temperature).all { metric -> metric.values.all { it.isEmpty() } }
         emptyTitle?.text = "Nothing recorded in ${s.range.phrase}"
         emptyConnect.visible(host.linkPhase == LinkPhase.IDLE)
+        showCards(!empty) // Also after a switch to a scooter of another brand.
         if (empty == emptyShown) return
         emptyShown = empty
         summary.visible(!empty)
-        listOf(batteryCard, distanceCard, rangeCard, temperatureCard, healthCard, balanceCard).forEach { it.card.visible(!empty) }
         chargingHeader.visible(!empty)
         sessionsGroup.visible(!empty)
         if (empty) sessionsToggle.visible(false) else renderSessions()
         emptyView.visible(empty)
+    }
+
+    /** Cards for what the scooter reports: temperature, health, and balance only with two packs. */
+    private fun showCards(show: Boolean) {
+        val caps = host.caps
+        listOf(batteryCard, distanceCard, rangeCard).forEach { it.card.visible(show) }
+        temperatureCard.card.visible(show && caps.temperature)
+        healthCard.card.visible(show && caps.health)
+        balanceCard.card.visible(show && caps.packCount > 1)
     }
 
     /** Header values: the live reading when there is one, else the newest stored bucket. */
@@ -406,9 +415,9 @@ class InsightsScreen(private val host: Host) : Screen {
         ?: listOfNotNull(s.temperature[1]?.lastOrNull()?.avg, s.temperature[2]?.lastOrNull()?.avg).maxOrNull()
     private fun currentHealth(s: Snapshot): Double? = host.battery.total.health?.takeIf { it >= MIN_HEALTH } ?: s.health[0]?.lastOrNull()?.avg
 
-    /** Scooter total first (filled with its min–max band when [highlightTotal]), then front and rear. */
+    /** Scooter total first (filled with its min–max band when [highlightTotal]), then front and rear (two-pack scooters). */
     private fun packSeries(data: Map<Int, List<BucketPoint>>, totalName: String, highlightTotal: Boolean): List<ChartSeries> =
-        (0..2).mapNotNull { pack ->
+        CapsUi.chartPacks(host.caps).mapNotNull { pack ->
             val points = data[pack]?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val name = when (pack) { 0 -> totalName; 1 -> "Front"; else -> "Rear" }
             val color = when (pack) { 0 -> Theme.chart1; 1 -> Theme.chart2; else -> Theme.chart3 }
@@ -422,8 +431,9 @@ class InsightsScreen(private val host: Host) : Screen {
             note = note.takeIf { amount != null && amount.value != Amounts.NONE }))
     }
 
-    /** Front / rear rows from the live snapshot (last known), when the packs reported. */
+    /** Front / rear rows from the live snapshot (last known), when the packs reported; none for a one-pack scooter. */
     private fun packRows(value: (PackSnapshot) -> Double?, format: (Double) -> String): List<Pair<String, String>> {
+        if (host.caps.packCount < 2) return emptyList()
         val battery = host.battery
         return listOfNotNull(
             value(battery.pack1)?.let { "Front" to format(it) },
@@ -480,7 +490,7 @@ class InsightsScreen(private val host: Host) : Screen {
     private fun explainBattery() {
         val s = snapshot ?: return
         explain("battery_5_bar", "Battery", currentCharge(s)?.let { Amounts.percent(it) },
-            "Charge of the whole scooter. Front and rear are its two packs.",
+            if (host.caps.packCount > 1) "Charge of the whole scooter. Front and rear are its two packs." else "Charge of the whole scooter.",
             packRows({ it.soc }, { Amounts.percent(it).text }) + listOfNotNull(
                 currentRangeKm(s)?.let { "Range" to "${floor(it).toInt()} km" + if (host.range?.estimated != false) " est." else "" }
             ))

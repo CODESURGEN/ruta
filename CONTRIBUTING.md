@@ -6,7 +6,7 @@ design polish are all welcome.
 ## Ground rules
 
 - **No decompiled code.** Never paste, translate or paraphrase code from the official app or any
-  other proprietary app. Protocol knowledge goes into [docs/PROTOCOL.md](docs/PROTOCOL.md) in your
+  other proprietary app. Protocol knowledge goes into [docs/protocols/](docs/protocols/) in your
   own words, based on what you observed on the Bluetooth link.
 - **Plaintext channels only.** Ruta never uses the scooter's encrypted command service (service
   two, `0x0201`–`0x0203`) and never tries to bypass anything the scooter or its maker enforces.
@@ -80,7 +80,7 @@ first, which deletes that install's history.
 
 Demo mode simulates a scooter, a ride, navigation, charging, a call and music, without Bluetooth.
 Use it for UI work and screenshots. Start it in the app (Welcome › Explore demo, or More ›
-Diagnostics › Demo mode) or from a computer:
+Diagnostics › Demo mode) or from a computer, once test intents are allowed (below):
 
 ```sh
 adb shell am start -n dev.codesurgen.ruta/.MainActivity --es demo riding
@@ -88,7 +88,23 @@ adb shell am start -n dev.codesurgen.ruta/.MainActivity --es demo navigating --e
 adb shell am start -n dev.codesurgen.ruta/.MainActivity --es demo off
 ```
 
-`demo` takes `parked`, `riding`, `navigating`, `charging`, `call`, `music` or `off`. Demo history
+`demo` takes `parked`, `riding`, `navigating`, `charging`, `call`, `music` or `off`.
+
+### Test intents (adb)
+
+`MainActivity` is exported (the launcher starts it), so any app on the phone could send it extras.
+The QA extras (`demo`, `demo_seed`, `sim`, `sim_call`, `sim_music`, `sim_message`) are therefore
+**ignored unless More › Diagnostics › Developer › Allow test intents is on**. It is off by default,
+kept across launches, and only that switch changes it: no intent extra can turn it on (there is no
+`--ez allow_test_intents true`), and Ruta's own demo entries above do not need it. While it is off,
+an intent with QA extras is dropped with one log line (`Test intent ignored …`).
+
+On an emulator or a test phone:
+
+1. Open Ruta › **More › Diagnostics**, scroll to **Developer**, turn on **Allow test intents**
+   (scripts can tap it with `adb shell input tap …`; it is an ordinary UI switch).
+2. Send the extras, e.g. `adb -s emulator-5554 shell am start -n dev.codesurgen.ruta/.MainActivity --es sim iqube`.
+3. Turn the switch off again when you are done. Never leave it on on a phone you ride with. Demo history
 lives in its own database, deleted when the demo ends. Screens read everything through `Host`, so
 they need no demo branches; never start Bluetooth, the ride service or a notification without a
 demo guard (see [docs/UIKIT.md](docs/UIKIT.md) §10).
@@ -108,10 +124,11 @@ attaching a log to an issue.
 
 ## Protocol work
 
-[docs/PROTOCOL.md](docs/PROTOCOL.md) describes every characteristic Ruta uses. Diagnostics can
-probe the stats channel and log raw frames; findings from other models or firmware versions are
-very welcome. Describe what you observed (bytes, conditions, what the scooter display showed),
-not where it came from in someone else's code.
+[docs/protocols/hero-vida.md](docs/protocols/hero-vida.md) describes every characteristic Ruta uses on
+a Hero Vida; [docs/protocols/tvs-iqube.md](docs/protocols/tvs-iqube.md) is the TVS iQube spec
+(experimental). Diagnostics can probe the stats channel and log raw frames; findings from other
+models or firmware versions are very welcome. Describe what you observed (bytes, conditions, what
+the scooter display showed), not where it came from in someone else's code.
 
 ## Code style
 

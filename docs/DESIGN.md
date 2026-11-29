@@ -42,7 +42,7 @@ Calm, precise, typographic, warm, obsessively detailed — on top of Material 3 
   use synthetic identifiers (e.g. HMC_000000, 00:11:22:33:44:55, VIN MBLTEST…).
 - Multiple saved scooters (pick the active one); everything per scooter is keyed by MAC.
 - Trademarks are used only descriptively ("for Hero Vida scooters"; About shows "Not affiliated with Hero MotoCorp
-  or Vida."). No Hero/Vida logos or assets. Protocol notes are our own documentation ([PROTOCOL.md](PROTOCOL.md)).
+  or Vida."). No Hero/Vida logos or assets. Protocol notes are our own documentation ([protocols/hero-vida.md](protocols/hero-vida.md)).
 - build.sh/test.sh do not depend on one machine's paths (env overrides with sane defaults, clear error messages);
   the signing key comes from RUTA_* variables and is never committed.
 

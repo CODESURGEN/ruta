@@ -104,6 +104,10 @@ class HomeScreen(private val host: Host) : Screen {
     private val fourth = metrics.add("bolt", "Efficiency")
     /** The fourth cell shows "Full in" (true) or Efficiency (false). */
     private var fourthIsEta: Boolean? = null
+    /** The temperature cell shows the Odometer (true) on a scooter that reports one and no temperature. */
+    private var tempIsOdometer = false
+    /** The active scooter's capabilities, read once per render: which tiles, chips and pack rows exist. */
+    private var caps = host.caps
 
     // Vehicle state: quiet icons, no words; each explains itself on tap.
     private val stateRow = ctx.row().apply { gravity = Gravity.CENTER }
@@ -139,6 +143,7 @@ class HomeScreen(private val host: Host) : Screen {
     private var sheet: BottomSheet? = null
     private var sheetAction: ActionButton? = null
     private var sheetRefresh: ActionButton? = null
+    private var sheetNote: TextView? = null
     private var explainSheet: BottomSheet? = null
     private var explainJob: Job? = null
 
@@ -272,7 +277,7 @@ class HomeScreen(private val host: Host) : Screen {
 
     private fun buildMetrics() {
         health.onClick { explainHealth() }
-        temperature.onClick { explainTemperature() }
+        temperature.onClick { if (tempIsOdometer) explainOdometer() else explainTemperature() }
         today.onClick { explainToday() }
         fourth.onClick { if (fourthIsEta == true) explainFullIn() else explainEfficiency() }
         page.column.addView(metrics, metrics.alignedParams(Spacing.S))
@@ -337,7 +342,7 @@ class HomeScreen(private val host: Host) : Screen {
         scope.cancel()
         sheet?.dismiss()
         explainSheet?.dismiss()
-        sheet = null; sheetAction = null; sheetRefresh = null; explainSheet = null
+        sheet = null; sheetAction = null; sheetRefresh = null; sheetNote = null; explainSheet = null
     }
 
     /** The cluster's ignition sweep (e.g. when onboarding lands on Home). */
@@ -346,6 +351,7 @@ class HomeScreen(private val host: Host) : Screen {
     // ------------------------------------------------------------------ render
 
     override fun render(now: Long) {
+        caps = host.caps
         val link = host.link
         val battery = host.battery
         val ride = host.ride
@@ -375,7 +381,10 @@ class HomeScreen(private val host: Host) : Screen {
         val ble = link.deviceName ?: host.activeScooter?.bleName
         if (bar.subtitle?.toString() != ble) bar.subtitle = ble
         val idle = link.phase == LinkPhase.IDLE
+        // A retrying link that waits for the rider (iQube K10: charger + ignition) says why.
+        val waiting = link.reconnecting && link.error != null
         val label = when {
+            waiting -> "Waiting"
             link.phase == LinkPhase.CONNECTING -> if (link.reconnecting) "Reconnecting" else "Connecting"
             link.phase == LinkPhase.READY && link.live -> "Live"
             link.phase == LinkPhase.READY && link.silentSince > 0 -> "No data"
@@ -385,8 +394,8 @@ class HomeScreen(private val host: Host) : Screen {
         }
         // H1: offline is a normal state (neutral chip); red only for a real fault the rider must fix.
         val fault = idle && link.error != null && link.error !in CALM_ERRORS
-        chip.update(link.phase, label, attention = (link.phase == LinkPhase.READY && link.silentSince > 0) || fault)
-        chip.tooltipText = link.error?.takeIf { idle } ?: "Scooter: $label"
+        chip.update(link.phase, label, attention = (link.phase == LinkPhase.READY && link.silentSince > 0) || fault || waiting)
+        chip.tooltipText = link.error?.takeIf { idle || waiting } ?: "Scooter: $label"
     }
 
     private fun renderCall() {
@@ -412,11 +421,14 @@ class HomeScreen(private val host: Host) : Screen {
 
     private fun renderHero(link: LinkStatus, battery: BatterySnapshot, ride: RideState) {
         val range = host.range
+        val total = totalCharge(battery)
+        val packs = CapsUi.clusterPacks(caps, battery, total)
+        cluster.packCount = caps.packCount
         cluster.update(
             speedKmh = host.speedKmh,
-            front = battery.pack1.soc,
-            rear = battery.pack2.soc,
-            total = totalCharge(battery),
+            front = packs.front,
+            rear = packs.rear,
+            total = total,
             range = range,
             state = host.driveState,
             stale = !battery.fresh,
@@ -546,16 +558,35 @@ class HomeScreen(private val host: Host) : Screen {
         // Battery cells: skeletons while connecting before the first BMS frame; "—" without any data.
         val loading = !battery.hasData && link.phase != LinkPhase.IDLE
         val stale = !battery.fresh
+        // Only the cells the scooter reports; their grid row goes when it has neither. Without a battery
+        // temperature, a scooter that reports its odometer shows it in that cell (MULTIBRAND-PLAN §4).
+        val odometerSlot = !caps.temperature && caps.odometer
+        if (odometerSlot != tempIsOdometer) {
+            tempIsOdometer = odometerSlot
+            if (odometerSlot) { temperature.setIcon("speed"); temperature.setLabel("Odometer"); temperature.setDescription("Odometer") }
+            else { temperature.setIcon("device_thermostat"); temperature.setLabel("Battery temp"); temperature.setDescription("Battery temperature") }
+        }
+        health.visible(caps.health)
+        temperature.visible(caps.temperature || odometerSlot)
+        (health.parent as? View)?.visible(caps.health || caps.temperature || odometerSlot)
         health.loading = loading
-        temperature.loading = loading
         val soh = healthOf(battery)
         health.setValue(soh?.roundToInt()?.toString() ?: Amounts.NONE, soh?.let { "%" })
         health.setTone(if (soh != null && soh < HEALTH_LOW) Tone.WARNING else Tone.NEUTRAL)
-        val temp = temperatureOf(battery)
-        temperature.setValue(temp?.let { Fmt.decimal(it) } ?: Amounts.NONE, temp?.let { "°C" })
-        temperature.setTone(when { temp == null -> Tone.NEUTRAL; temp >= TEMP_HOT -> Tone.ERROR; temp >= TEMP_WARM -> Tone.WARNING; else -> Tone.NEUTRAL })
         health.stale = stale && soh != null
-        temperature.stale = stale && temp != null
+        if (odometerSlot) {
+            val km = host.odometerKm
+            temperature.loading = loading && km == null
+            temperature.setValue(km?.let { Fmt.decimal(it, 0) } ?: Amounts.NONE, km?.let { "km" })
+            temperature.setTone(Tone.NEUTRAL)
+            temperature.stale = km != null && link.phase != LinkPhase.READY
+        } else {
+            temperature.loading = loading
+            val temp = temperatureOf(battery)
+            temperature.setValue(temp?.let { Fmt.decimal(it) } ?: Amounts.NONE, temp?.let { "°C" })
+            temperature.setTone(when { temp == null -> Tone.NEUTRAL; temp >= TEMP_HOT -> Tone.ERROR; temp >= TEMP_WARM -> Tone.WARNING; else -> Tone.NEUTRAL })
+            temperature.stale = stale && temp != null
+        }
 
         // Today: finished rides since midnight + the ride being recorded.
         val day = todayMeters(ride)
@@ -584,6 +615,8 @@ class HomeScreen(private val host: Host) : Screen {
         val state = host.vehicle?.takeIf { link.phase == LinkPhase.READY }
         stateRow.visible(state != null)
         if (state == null) return
+        ignitionIcon.visible(caps.ignition)
+        lockIcon.visible(caps.handleLock)
         ignitionIcon.setIcon("power_settings_new", filled = state.ignitionOn)
         ignitionIcon.tint = if (state.ignitionOn) Theme.onSurface else Theme.onSurfaceVariant
         val ignition = if (state.ignitionOn) "Ignition on" else "Ignition off"
@@ -591,9 +624,9 @@ class HomeScreen(private val host: Host) : Screen {
         lockIcon.setIcon(if (state.handleLocked) "lock" else "lock_open")
         val lock = if (state.handleLocked) "Handle locked" else "Handle unlocked"
         lockIcon.setDescription(lock); lockIcon.tooltipText = lock
-        immobilisedIcon.visible(state.immobilised)
+        immobilisedIcon.visible(caps.immobilised && state.immobilised)
         if (state.immobilised) { immobilisedIcon.setDescription("Immobilised"); immobilisedIcon.tooltipText = "Immobilised" }
-        limitView.visible(state.speedLimit > 0)
+        limitView.visible(caps.speedLimit && state.speedLimit > 0)
         if (state.speedLimit > 0) {
             limitValue.show("${state.speedLimit} km/h")
             val spoken = "Speed limit ${state.speedLimit} km/h"
@@ -732,17 +765,21 @@ class HomeScreen(private val host: Host) : Screen {
             val battery = host.battery
             val total = totalCharge(battery)
             val range = host.range
+            val split = caps.packCount > 1
             val rows = ArrayList<Pair<String, String>>()
-            rows += "Front" to pct(battery.pack1.soc)
-            rows += "Rear" to pct(battery.pack2.soc)
-            rows += "Energy" to pct(battery.total.energy ?: average(battery.pack1.energy, battery.pack2.energy))
-            battery.imbalance?.let { rows += "Balance" to "${Fmt.decimal(it)} %" }
+            if (split) {
+                rows += "Front" to pct(battery.pack1.soc)
+                rows += "Rear" to pct(battery.pack2.soc)
+            }
+            if (caps.energy) rows += "Energy" to pct(battery.total.energy ?: average(battery.pack1.energy, battery.pack2.energy))
+            if (split) battery.imbalance?.let { rows += "Balance" to "${Fmt.decimal(it)} %" }
             range?.let { rows += "Range" to "${it.km.roundToInt()} km" + if (it.estimated) " est." else "" }
             host.driveState.takeIf { it != DriveState.UNKNOWN }?.let { rows += "State" to it.label }
             ExplainSheet(
                 icon = "battery_5_bar", title = "Battery",
                 value = total?.roundToInt()?.toString() ?: Amounts.NONE, unit = total?.let { "%" }, note = lastKnown(battery),
-                meaning = "Charge of the two packs together. The range comes from this charge.",
+                meaning = if (split) "Charge of the two packs together. The range comes from this charge."
+                else "Charge of the battery. The range comes from this charge.",
                 rows = rows, spark = trend, onHistory = toInsights(),
                 rowNotes = mapOf(
                     "Energy" to "Usable energy the scooter reports; usually a little below charge",
@@ -778,7 +815,7 @@ class HomeScreen(private val host: Host) : Screen {
                 icon = "ecg_heart", title = "Battery health",
                 value = soh?.roundToInt()?.toString() ?: Amounts.NONE, unit = soh?.let { "%" }, note = lastKnown(battery),
                 meaning = "Capacity the packs still hold compared with new. It drops slowly over the years.",
-                rows = listOf("Front" to pct(battery.pack1.health), "Rear" to pct(battery.pack2.health)),
+                rows = if (caps.packCount > 1) listOf("Front" to pct(battery.pack1.health), "Rear" to pct(battery.pack2.health)) else emptyList(),
                 spark = trend, onHistory = toInsights()
             )
         }
@@ -792,8 +829,20 @@ class HomeScreen(private val host: Host) : Screen {
                 icon = "device_thermostat", title = "Battery temp",
                 value = temp?.let { Fmt.decimal(it) } ?: Amounts.NONE, unit = temp?.let { "°C" }, note = lastKnown(battery),
                 meaning = "The warmest pack right now. Very hot or very cold packs give less power.",
-                rows = listOf("Front" to deg(battery.pack1.temperatureC), "Rear" to deg(battery.pack2.temperatureC)),
+                rows = if (caps.packCount > 1) listOf("Front" to deg(battery.pack1.temperatureC), "Rear" to deg(battery.pack2.temperatureC)) else emptyList(),
                 spark = trend, onHistory = toInsights()
+            )
+        }
+    }
+
+    private fun explainOdometer() {
+        explainWith(null) {
+            val km = host.odometerKm
+            ExplainSheet(
+                icon = "speed", title = "Odometer",
+                value = km?.let { Fmt.decimal(it, 1) } ?: Amounts.NONE, unit = km?.let { "km" },
+                note = if (km != null && host.link.phase != LinkPhase.READY) "last known" else null,
+                meaning = "Total distance on the scooter, as it reports it while connected. It never goes down."
             )
         }
     }
@@ -1043,12 +1092,22 @@ class HomeScreen(private val host: Host) : Screen {
                 val check = if (isActive) IconView(ctx, "check_circle", filled = true, tint = Theme.primary, description = "Active") else null
                 group.addView(ListItem(ctx, scooter.nickname.ifBlank { "My scooter" }, scooter.bleName, "electric_moped", check) {
                     sheet?.dismiss()
-                    if (!isActive) host.selectScooter(scooter.mac)
-                    if (host.linkPhase == LinkPhase.IDLE && !host.reconnecting) host.connect(scooter.mac)
+                    // Another scooter: connect() selects it and releases the current link as a switch.
+                    if (!isActive || (host.linkPhase == LinkPhase.IDLE && !host.reconnecting)) host.connect(scooter.mac)
+                }.apply {
+                    // Critic 13: listed (its data kept) but not usable while its brand's Experimental switch is off.
+                    if (!host.demoActive && !CapsUi.usable(scooter.brand, host.experimentalOn)) {
+                        setSupporting(listOf(scooter.bleName, CapsUi.DISABLED_NOTE).filter { it.isNotBlank() }.joinToString(" · "))
+                        isEnabled = false
+                    }
                 })
             }
             content.addView(group, ctx.params())
         }
+        // Why a retrying link waits (the shell sets an error only then, e.g. iQube K10).
+        val note = ctx.textView("", Typography.bodyMedium, Theme.onSurfaceVariant)
+        content.addView(note, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ctx.dp(Spacing.L) })
+        sheetNote = note
         val action = ctx.actionButton("Connect", ButtonVariant.FILLED, "electric_moped", ButtonSize.MEDIUM) { onSheetAction() }
         content.addView(action, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = ctx.dp(Spacing.L) })
         // Connected but data stalled ("No data"): ask again without dropping the link (or the ride).
@@ -1060,7 +1119,7 @@ class HomeScreen(private val host: Host) : Screen {
         sheetAction = action
         renderSheet()
         sheet = host.showSheet(content, "Scooters")?.also { s ->
-            s.onDismiss = { if (sheet === s) { sheet = null; sheetAction = null; sheetRefresh = null } }
+            s.onDismiss = { if (sheet === s) { sheet = null; sheetAction = null; sheetRefresh = null; sheetNote = null } }
         }
     }
 
@@ -1073,6 +1132,9 @@ class HomeScreen(private val host: Host) : Screen {
         }
         action.isEnabled = host.activeScooter != null
         sheetRefresh?.visible(host.linkPhase == LinkPhase.READY)
+        val link = host.link
+        val note = link.error?.takeIf { link.reconnecting }
+        sheetNote?.let { view -> if (view.text.toString() != note.orEmpty()) view.text = note.orEmpty(); view.visible(note != null) }
     }
 
     private fun onSheetAction() {
