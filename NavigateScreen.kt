@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -23,11 +24,11 @@ import java.util.Locale
 /*
  * Navigate tab (DESIGN › Navigate, POLISH N1/T1). Hero: a preview of exactly what the scooter
  * display is sent (NavBridge.frame(): turn glyph, distance as encoded, road as abbreviated for the
- * TFT, arrival clock, time left, km left) with a status dot that says "On scooter" only when the TCU
- * acknowledged a recent frame. While Maps isn't navigating the same card shows a muted ghost of that
+ * TFT, arrival clock, time left, km left) with a status dot that says "Sent" after a recent
+ * successful Bluetooth write. While Maps isn't navigating the same card shows a muted ghost of that
  * layout under "Start in Maps". Tapping the hero explains it (Host.explain); the extended FAB "Maps"
  * is the one action. Setup rows appear only when something is missing; "Scooter display setup"
- * (the TFT's Navigation widget, DisplaySetup) shows until the rider marks it done, then lives in the
+ * (DisplaySetup) shows until the rider marks it done, then lives in the
  * top bar as an info button. No text inputs and no paragraphs. Main thread only; no I/O here except
  * the already-loaded "companion" preferences.
  *
@@ -48,9 +49,9 @@ class NavigateScreen(private val host: Host) : Screen {
 
     /** What the status dot claims about the scooter display (labels ≤ 2 words; [spoken] is the long form). */
     private enum class Mirror(val label: String, val tone: Tone, val spoken: String) {
-        LIVE("On scooter", Tone.PRIMARY, "Showing on the scooter display"),
-        SENDING("Sending", Tone.WARNING, "Waiting for the scooter display to confirm"),
-        REJECTED("Not shown", Tone.ERROR, "The scooter display didn't accept directions"),
+        LIVE("Sent", Tone.PRIMARY, "Ruta sent directions to the scooter"),
+        SENDING("Sending", Tone.WARNING, "Waiting for the Bluetooth write to complete"),
+        REJECTED("Send failed", Tone.ERROR, "Ruta could not send directions"),
         CONNECTING("Connecting", Tone.SECONDARY, "Connecting to the scooter"),
         OFFLINE("Offline", Tone.NEUTRAL, "Scooter not connected; preview only"),
         OFF("Display off", Tone.NEUTRAL, "Directions on the scooter display are turned off"),
@@ -89,6 +90,12 @@ class NavigateScreen(private val host: Host) : Screen {
     private val accessRow = ListItem(ctx, "Notification access", null, "notifications", accessButton) {
         request(AppPermission.NOTIFICATION_ACCESS)
     }
+    private val mapsRow = ListItem(ctx, "Maps notifications", null, "map", IconView(ctx, "chevron_right")) {
+        val settings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, MapsNavigationListener.MAPS)
+        try { host.activity.startActivity(settings) }
+        catch (_: ActivityNotFoundException) { host.showSnackbar("Open Settings › Apps › Maps › Notifications") }
+    }
     private val locationButton = ctx.tonalButton("Allow") { request(AppPermission.LOCATION) }
     private val locationRow = ListItem(ctx, "Location", null, "location_on", locationButton) { request(AppPermission.LOCATION) }
     private val connectButton = ctx.tonalButton("Connect") { connect() }
@@ -99,7 +106,7 @@ class NavigateScreen(private val host: Host) : Screen {
         scaffold.haptic(HapticFeedbackConstants.CLOCK_TICK)
         render(System.currentTimeMillis())
     }
-    // T1: the TFT shows directions only with its Navigation widget on. A row until done, then an info button.
+    // Setup stays available from the info button after the rider selects Done.
     private val setupRow = ListItem(ctx, "Scooter display setup", null, "tune", IconView(ctx, "chevron_right")) { showSetup() }
     private val setupAction = bar.addAction("info", "Scooter display setup") { showSetup() }
     private var setupDone = DisplaySetup.isDone(ctx)
@@ -154,8 +161,9 @@ class NavigateScreen(private val host: Host) : Screen {
         locationRow.tooltipText = "Counts the distance down between Maps updates"
         scooterRow.tooltipText = "Directions reach the scooter display once it's connected"
         displayRow.tooltipText = "Turn arrow, distance and road on the scooter display"
-        setupRow.tooltipText = "Turn on the Navigation widget on the scooter display"
+        setupRow.tooltipText = "Check the phone and scooter settings for directions"
         setup.addView(accessRow)
+        setup.addView(mapsRow)
         setup.addView(locationRow)
         setup.addView(scooterRow)
         setup.addView(displayRow)
@@ -314,7 +322,7 @@ class NavigateScreen(private val host: Host) : Screen {
         if (frame != null) bindFrame(frame, testing, preview)
         bindStatus(mirror, frame != null)
         bindRange(if (frame != null && !testing) rangeVerdict(frame) else null)
-        bindSetup(link)
+        bindSetup(link, preview)
         bindDisplayCaps()
 
         hero.contentDescription = if (frame == null) "No route. Start navigation in Google Maps."
@@ -392,6 +400,7 @@ class NavigateScreen(private val host: Host) : Screen {
     }
 
     private fun mirror(preview: NavPreview, link: LinkStatus, testing: Boolean): Mirror = when {
+        testing && preview.display == NavDisplay.REJECTED -> Mirror.REJECTED
         testing -> Mirror.TEST
         !host.isEnabled(Feature.DIRECTIONS) -> Mirror.OFF
         link.phase == LinkPhase.CONNECTING -> Mirror.CONNECTING
@@ -417,7 +426,6 @@ class NavigateScreen(private val host: Host) : Screen {
                 else -> Theme.onSurfaceVariant
             })
             if (mirror == Mirror.REJECTED && previous != null && previous != Mirror.REJECTED && shown && route) {
-                // Most often the TFT's Navigation widget is off: offer the setup steps.
                 host.showSnackbar("Couldn't show directions on the scooter", "Setup") { showSetup() }
             }
         }
@@ -455,6 +463,7 @@ class NavigateScreen(private val host: Host) : Screen {
         val sheet = if (route) {
             val rows = ArrayList<Pair<String, String>>()
             rows += "Scooter display" to mirror.label
+            if (mirror == Mirror.REJECTED) host.navPreview.error?.let { rows += "Bluetooth" to if (it < 0) "Write could not start" else "GATT $it" }
             fullRoad?.let { rows += "Road" to it }
             thenTurn?.let { rows += "Then" to Icons.turnDescription(it) }
             rows += arrival.what to arrival.display
@@ -465,7 +474,7 @@ class NavigateScreen(private val host: Host) : Screen {
                 title = Icons.turnDescription(lastTurn),
                 value = distance.text.toString().ifEmpty { "—" },
                 unit = distanceUnit.text.toString().ifEmpty { null },
-                meaning = "The next turn and the distance to it, exactly as the scooter display shows them.",
+                meaning = "Check the turn arrow and distance on the scooter. Ruta cannot check what the display shows.",
                 rows = rows,
                 historyLabel = "Open Maps",
                 onHistory = { openMaps() }
@@ -482,7 +491,7 @@ class NavigateScreen(private val host: Host) : Screen {
                 icon = "navigation",
                 title = "Directions",
                 value = ready,
-                meaning = "Start a route in Google Maps. The next turn, its distance and the road then show here and on the scooter display.",
+                meaning = "Start navigation in Google Maps. Ruta reads the next turn from the Maps notification.",
                 rows = listOf("Scooter display" to if (host.isEnabled(Feature.DIRECTIONS)) "On" else "Off"),
                 historyLabel = "Open Maps",
                 onHistory = { openMaps() }
@@ -573,12 +582,22 @@ class NavigateScreen(private val host: Host) : Screen {
 
     // ------------------------------------------------------------------ setup rows
 
-    private fun bindSetup(link: LinkStatus) {
+    private fun bindSetup(link: LinkStatus, preview: NavPreview) {
         val access = host.permission(AppPermission.NOTIFICATION_ACCESS)
-        // A running listener proves access even if the host can't tell.
-        val accessOk = access == PermissionState.GRANTED || access == PermissionState.NOT_NEEDED || NavBridge.listenerConnected
-        accessRow.visible(!accessOk)
-        if (!accessOk) accessButton.text = if (access == PermissionState.BLOCKED) "Settings" else "Allow"
+        // A grant alone does not mean Android is delivering notifications.
+        val disconnected = !preview.listenerConnected && !host.demoActive && access != PermissionState.NOT_NEEDED
+        accessRow.visible(disconnected)
+        if (disconnected) {
+            val granted = access == PermissionState.GRANTED
+            accessRow.setSupporting(if (granted) "Listener offline. Check access for Ruta." else "Needed", Theme.error)
+            accessButton.text = if (granted || access == PermissionState.BLOCKED) "Settings" else "Allow"
+        }
+        val waiting = preview.listenerConnected && !preview.hasRoute && !host.demoActive
+        mapsRow.visible(waiting)
+        if (waiting) mapsRow.setSupporting(
+            if (NavBridge.hasMapsNotification) "Waiting for a turn. Ruta reads English directions."
+            else "No route received. Tap to check Maps navigation notifications."
+        )
 
         val location = host.permission(AppPermission.LOCATION)
         val fine = ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
@@ -634,7 +653,7 @@ class NavigateScreen(private val host: Host) : Screen {
         setupSheet?.takeIf { it.isShowing }?.let { return }
         val done = ActionButton(ctx, "Done", ButtonVariant.FILLED, size = ButtonSize.MEDIUM) { finishSetup() }
         val content = ctx.column().apply {
-            addView(DisplaySetup.stepsView(ctx), ctx.params())
+            addView(DisplaySetup.stepsView(ctx, host.caps.displaySetupSteps), ctx.params())
             addView(done, ctx.params(Spacing.XL))
         }
         setupSheet = host.showSheet(content, DisplaySetup.TITLE)?.apply { onDismiss = { if (setupSheet === this) setupSheet = null } }
@@ -800,26 +819,11 @@ class NavigateScreen(private val host: Host) : Screen {
     }
 }
 
-/**
- * Scooter display (TFT) setup, POLISH T1/T2: the TFT shows directions only while its Navigation
- * widget is on. Four short numbered steps with icons (the path on the scooter: long-press the
- * handlebar toggle button › Menu › Display › Widgets › Navigation › on), shared by Navigate's sheet
- * and onboarding's "Directions on your scooter" step. "Done" is remembered in the "companion"
- * preferences (already loaded at startup), for all scooters on this phone.
- */
+/** Shared instructions for onboarding and Navigate. Done hides the guide, with no effect on forwarding. */
 object DisplaySetup {
     const val TITLE = "Scooter display setup"
     private const val PREFS = "companion"
     private const val KEY = "display_setup_done"
-
-    class Step(val icon: String, val text: String, val note: String? = null)
-
-    val STEPS = listOf(
-        Step("sports_motorsports", "Long-press the toggle button", "Handlebar"),
-        Step("settings", "Menu › Display"),
-        Step("navigation", "Widgets › Navigation"),
-        Step("check_circle", "Turn it on")
-    )
 
     fun isDone(context: Context): Boolean =
         runCatching { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false) }.getOrDefault(false)
@@ -829,28 +833,24 @@ object DisplaySetup {
     }
 
     /**
-     * Numbered steps: the number in a 32 dp tonal circle, the step (Body L, one optional note), its
+     * Numbered steps: the number in a 32 dp tonal circle, the instruction (Body L), its
      * icon at the end. Each step is one accessibility node ("Step 1 of 4: …").
      */
-    fun stepsView(context: Context): View = context.column().apply {
+    fun stepsView(context: Context, steps: List<DisplayStep>): View = context.column().apply {
         val circle = 32
-        STEPS.forEachIndexed { index, step ->
+        steps.forEachIndexed { index, step ->
             val number = context.singleLine("${index + 1}", Typography.titleSmall, Theme.onSecondaryContainer).tabular().apply {
                 gravity = Gravity.CENTER
                 background = RoundedShapeDrawable(Theme.secondaryContainer, context.dpf(Shapes.FULL))
             }
-            val texts = context.column().apply {
-                addView(context.textView(step.text, Typography.bodyLarge, Theme.onSurface), LinearLayout.LayoutParams(MATCH, WRAP))
-                if (step.note != null) addView(context.singleLine(step.note, Typography.bodyMedium, Theme.onSurfaceVariant), LinearLayout.LayoutParams(MATCH, WRAP))
-            }
+            val texts = context.textView(step.text, Typography.bodyLarge, Theme.onSurface)
             val row = context.row().apply {
                 minimumHeight = context.dp(Spacing.TOUCH)
                 addView(number, LinearLayout.LayoutParams(context.dp(circle), context.dp(circle)))
                 addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = context.dp(Spacing.L); marginEnd = context.dp(Spacing.L) })
                 addView(IconView(context, step.icon, tint = Theme.onSurfaceVariant), LinearLayout.LayoutParams(context.dp(24), context.dp(24)))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                contentDescription = "Step ${index + 1} of ${STEPS.size}: ${step.text.replace(" › ", ", ")}" +
-                    (step.note?.let { ", $it" } ?: "")
+                contentDescription = "Step ${index + 1} of ${steps.size}: ${step.text.replace(" › ", ", ")}"
                 for (i in 0 until childCount) getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
             addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { if (index > 0) topMargin = context.dp(Spacing.S) })

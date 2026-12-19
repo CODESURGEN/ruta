@@ -4,6 +4,7 @@ import dev.codesurgen.ruta.CallerInfo
 import dev.codesurgen.ruta.HardControlEvent
 import dev.codesurgen.ruta.HardControlFrame
 import dev.codesurgen.ruta.IqubeTimers
+import dev.codesurgen.ruta.MapsNavigationParser
 import dev.codesurgen.ruta.MusicInfo
 import dev.codesurgen.ruta.MusicMeta
 import dev.codesurgen.ruta.NavFrame
@@ -14,6 +15,7 @@ import dev.codesurgen.ruta.SimRide
 import dev.codesurgen.ruta.Tcu
 import dev.codesurgen.ruta.TcuCallState
 import dev.codesurgen.ruta.TcuParser
+import java.time.LocalDateTime
 import java.util.UUID
 
 /*
@@ -121,6 +123,15 @@ fun main() {
     // Handlebar: an indication Ruta's parser maps to the pressed key.
     check(!peer.press("next")) { "press without subscription" }
     peer.onSubscribed(Tcu.ICBT_CONTROL, true)
+
+    // A Go-style display needs the arrow and distance even when Maps supplies no road name.
+    val cue = checkNotNull(MapsNavigationParser.parse("120 m · Turn right", null, null, null, null, null))
+    val frame = cue.frame(LocalDateTime.of(2026, 1, 1, 12, 0))
+    check(peer.onWrite(Tcu.NAV_INFO, frame.encode()) == Att.SUCCESS) { "turn rejected" }
+    check(peer.display.any { it.startsWith("Nav: right in 120 m ") }) { "wrong turn: ${peer.display}" }
+    check(peer.onWrite(Tcu.NAV_INFO, NavFrame.EXIT.encode()) == Att.SUCCESS) { "exit rejected" }
+    check(peer.display.none { it.startsWith("Nav:") }) { "stale turn after exit" }
+
     val keys = mapOf("next" to HardControlEvent.MUSIC_NEXT, "previous" to HardControlEvent.MUSIC_PREVIOUS,
         "play" to HardControlEvent.MUSIC_PLAY_PAUSE, "mute" to HardControlEvent.MUSIC_MUTE,
         "volup" to HardControlEvent.MUSIC_VOLUME_UP, "voldown" to HardControlEvent.MUSIC_VOLUME_DOWN,

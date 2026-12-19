@@ -706,7 +706,7 @@ class MoreScreen(private val host: Host) : Screen {
             bar.addAction("content_copy", "Copy log") { host.copyLog() }
             bar.addAction("share", "Share logs") { host.shareLogs() }
             probeRow.tooltipText = "Asks the scooter for every data type once; replies appear below"
-            displayRow.tooltipText = "Shows a sample route on the scooter display for 40 s"
+            displayRow.tooltipText = "Sends a sample route for 40 s without Google Maps"
             roadRow.tooltipText = "Measures how many characters of a road name the display shows"
             val page = scaffold.page
             page.add(testsHeader, 0)
@@ -893,6 +893,17 @@ class MoreScreen(private val host: Host) : Screen {
 
         private fun renderTests() {
             val testing = host.displayTestRunning
+            if (DiagTool.HERO_DISPLAY_TEST in host.caps.diagnostics) {
+                val preview = host.navPreview
+                displayRow.setSupporting(when {
+                    host.demoActive || host.linkPhase != LinkPhase.READY -> "Connect the scooter to test directions."
+                    preview.display == NavDisplay.UNAVAILABLE -> "Navigation channel 0x0303 is missing."
+                    !testing || lastTest === roadRow -> "Park first. Test turns for 40 s without Maps."
+                    preview.display == NavDisplay.REJECTED -> "Write failed on 0x0303. Check the log."
+                    preview.display == NavDisplay.SHOWING -> "Sent. Check the arrows on the scooter."
+                    else -> "Waiting for a Bluetooth write on 0x0303."
+                })
+            }
             val probing = SystemClock.uptimeMillis() < probeUntil
             val next = Triple(probing, testing && lastTest !== roadRow, testing && lastTest === roadRow)
             val sweeping = host.arrowSweepRunning

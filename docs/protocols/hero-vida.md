@@ -51,6 +51,27 @@ across all services, because the same short UUID is not reused.
 The `0x0306` subscription matters beyond the buttons: in testing, the TCU only showed turn-by-turn
 frames after the phone had subscribed to it. Ruta does not read or change any feature entitlement.
 
+### VX2 Go display checks
+
+The Go LCD has no Navigation widget setting. Ruta uses the same 27-byte `0x0303` frame for both VX2 displays.
+The setup guide does not control transmission. A connection can succeed even if the scooter does not
+provide `0x0303` or rejects the optional `0x0306` subscription.
+
+1. Park the scooter. Stop navigation in Maps. Connect Ruta and run **More › Diagnostics › Display test**.
+2. Check for changing arrows every 5 seconds. Check that they clear after 40 seconds.
+3. In the log, check for a successful `0x0306` subscription and a successful `0x0303` write.
+   Record any missing characteristic or final GATT error. A `TBT` line alone only records a queued frame.
+4. If the LCD stays blank, disconnect Ruta and test navigation separately in the VIDA app, if available.
+   Record the TCU firmware, BLE protocol version, LCD software version and test results.
+   Share only these details and the relevant status lines. Logs can contain road names.
+
+The Go 3.4 kWh LCD output needs a hardware test. If only the VIDA app works, compare the
+service-three subscription order, phone status and navigation frames from a successful session
+with Ruta's sequence. Check the active flag, turn code, distance unit and exit frame before
+changing the encoder.
+
+### GATT queue
+
 One GATT operation is outstanding at a time. A write gets up to three attempts in total; periodic
 frames get one (`0x0301`, `0x0302`) or two (`0x0303`–`0x0305`) and replace an older queued frame of
 the same characteristic; turn-by-turn frames use a

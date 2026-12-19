@@ -178,8 +178,8 @@ enum class NavDisplay {
         /** [ackedAt] 0 = no acknowledged frame yet; [error] = last final 0x0303 failure, cleared by an acknowledgement. */
         fun of(available: Boolean, sending: Boolean, ackedAt: Long, error: Int?, now: Long): NavDisplay = when {
             !available -> UNAVAILABLE
-            sending && ackedAt > 0 && now - ackedAt in 0..FRESH_MS -> SHOWING
             error != null -> REJECTED
+            sending && ackedAt > 0 && now - ackedAt in 0..FRESH_MS -> SHOWING
             else -> PREPARING
         }
     }

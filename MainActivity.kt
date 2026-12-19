@@ -371,6 +371,15 @@ class MainActivity : Activity(), Host {
     override fun onResume() {
         super.onResume()
         PhoneBridge.refreshAccess()
+        // Access can stay granted after Android disconnects the listener. On reconnect it reads
+        // active notifications, including a Maps route that started while it was disconnected.
+        if (!Demo.active && !NavBridge.listenerConnected && notificationAccess()) {
+            runCatching {
+                android.service.notification.NotificationListenerService.requestRebind(
+                    ComponentName(this, MapsNavigationListener::class.java)
+                )
+            }
+        }
         if (listenerAccessAsked) {
             listenerAccessAsked = false
             if (!notificationAccess()) showSnackbar("Toggle greyed out? App info › ⋮ › Allow restricted settings", "App info") { openAppSettings() }
@@ -1901,17 +1910,24 @@ class MainActivity : Activity(), Host {
 
     override fun rawStats(): Map<Int, ByteArray> = if (Demo.active) emptyMap() else connection.rawStats()
 
+    private fun canTestNavigation(): Boolean {
+        if (needsLink()) return false
+        if (!connection.navigationMissing) return true
+        showSnackbar("The scooter has no navigation channel (0x0303)")
+        return false
+    }
+
     override fun startDisplayTest() {
-        if (needsLink()) return
+        if (!canTestNavigation()) return
         connection.startDisplayTest()
-        showSnackbar("Test route on the scooter for 40 s")
+        showSnackbar("Sending test turns for 40 s")
         scheduleRender()
     }
 
     override fun startRoadNameTest() {
-        if (needsLink()) return
+        if (!canTestNavigation()) return
         connection.startRoadWidthTest()
-        showSnackbar("Road names on the scooter for 20 s")
+        showSnackbar("Sending test road names for 20 s")
         scheduleRender()
     }
 

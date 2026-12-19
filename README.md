@@ -87,16 +87,28 @@ Then turn on Notification access again (Ruta's Navigate tab takes you there).
 
 ## Directions on the scooter display
 
-The display shows directions only while its Navigation widget is on:
+Park the scooter before setup.
 
-1. Long-press the toggle button on the handlebar.
-2. **Menu › Display**.
-3. **Widgets › Navigation**.
-4. Turn it on.
+- **VX2 Go, including 3.4 kWh (LCD)** has no Navigation widget setting. Start with the phone steps below.
+- **VX2 Plus (TFT)** has a widget setting. Hold the handlebar toggle. Select **Menu › Display › Widgets › Navigation** and turn it on.
 
-Then start navigation in Google Maps (or from Ruta's **Navigate** tab). Ruta needs **Notification
-access** to read the Maps directions; it asks for it on the Navigate tab (greyed out: see
-**Notification access greyed out?** under First run).
+See the [VIDA owner's manual](https://www.vidaworld.com/content/experience-fragments/vida/in/en/acpa_mod/topic/_6/sub_topics/d--speedometer-details/master.html) for the two display menus.
+
+1. Close the VIDA app and connect the scooter to Ruta.
+2. In Android settings, allow Google Maps to send navigation notifications.
+3. In Ruta, open **Navigate**. Give Ruta **Notification access** and turn on **Scooter display**.
+4. In Google Maps, select a destination and tap **Start**. Check the Android notification for the next turn.
+   Ruta reads English directions. Location access lets Ruta update the distance between Maps instructions.
+
+If the scooter shows no turn, run **More › Diagnostics › Display test** while parked.
+Ruta sends a sample route for 40 seconds without Maps. The first instruction is a right turn in 250 m.
+
+| Result | Next check |
+|---|---|
+| Test arrows appear, but Ruta shows no live turn | Check both notification settings above. Check for a turn in the Maps notification and in **Navigate**. |
+| Ruta shows a turn with **Display off** | Turn on **Navigate › Scooter display**. |
+| **Send failed** or missing navigation channel | Check the diagnostic log for `0303` and `0306`. |
+| **Sent**, but the LCD stays blank | The Bluetooth write succeeded. It cannot confirm the LCD output. See the [VIDA display checks](docs/protocols/hero-vida.md#vx2-go-display-checks). |
 
 ## Demo mode
 

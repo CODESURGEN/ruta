@@ -168,8 +168,8 @@ data class Capabilities(
     val music: MusicStyle,
     val buttons: Set<HandlebarAction>,
     val clusterClock: Boolean,
-    /** Display widget steps the rider follows once; empty = none needed. */
-    val displaySetupSteps: List<String>,
+    /** Display setup instructions. An empty list hides the setup page. */
+    val displaySetupSteps: List<DisplayStep>,
     val diagnostics: Set<DiagTool>,
     /** Speed gauge scale. */
     val maxKmh: Int
@@ -178,6 +178,8 @@ data class Capabilities(
     val clusterOutputs: Boolean
         get() = nav != null || callerName || message != MessageStyle.NONE || music != MusicStyle.NONE || clusterClock
 }
+
+data class DisplayStep(val icon: String, val text: String)
 
 /** Per-brand copy, plain text only (no logos, vendor fonts or colours). */
 data class BrandCopy(

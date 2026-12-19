@@ -49,7 +49,7 @@ import kotlin.math.min
 /*
  * First-run onboarding and More › Add scooter (DESIGN Addendum C, craft per Addendum A):
  * Welcome → Permissions → Find scooter → PIN (only when Android is not paired yet) → Connecting →
- * Done → "Directions on your scooter" (POLISH T2: optional, the TFT's Navigation widget, shown
+ * Done → "Directions on your scooter" (POLISH T2: optional, display setup, shown
  * until DisplaySetup is marked done; "Done" / "Later"). Full screen over the shell; large calm type, one primary button per step anchored at the
  * bottom, springy step transitions, haptics. Every error state has a way out: no permission,
  * Bluetooth off (turn on), location off (Android 11 scan), nothing found (scan again / Bluetooth
@@ -733,7 +733,7 @@ class OnboardingFlow(
     // ================================================================== directions on the scooter (T2)
 
     /**
-     * The TFT's Navigation widget hasn't been confirmed yet (Navigate keeps offering it until it is).
+     * Display setup is pending (Navigate keeps offering it until it is).
      * Only for a display that has such a setup ([Capabilities.displaySetupSteps]).
      */
     private fun directionsPending(): Boolean = profile().caps.displaySetupSteps.isNotEmpty() && !DisplaySetup.isDone(app)
@@ -1480,8 +1480,8 @@ class OnboardingFlow(
     }
 
     /** T2: the same four steps as Navigate's "Scooter display setup" sheet. "Done" remembers it; "Later" doesn't. */
-    private inner class DirectionsPage : Page("Directions on your scooter", "Once, on the scooter display.") {
-        private val steps = DisplaySetup.stepsView(ctx)
+    private inner class DirectionsPage : Page("Directions on your scooter", "Set up directions while parked.") {
+        private val steps = DisplaySetup.stepsView(ctx, profile().caps.displaySetupSteps)
 
         init {
             header()
