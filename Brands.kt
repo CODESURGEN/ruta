@@ -39,8 +39,12 @@ object HeroVidaProfile : BrandProfile {
         message = MessageStyle.SONG_LINE_OPT_IN, music = MusicStyle.TITLE_AND_ARTIST,
         buttons = HardControlEvent.entries.mapNotNull { it.toAction() }.toSet(),
         clusterClock = true,
-        // The same steps as NavigateScreen's DisplaySetup.STEPS (CapabilitiesTest keeps them in step).
-        displaySetupSteps = listOf("Long-press the toggle button", "Menu › Display", "Widgets › Navigation", "Turn it on"),
+        displaySetupSteps = listOf(
+            DisplayStep("settings", "VX2 Go (including 3.4 kWh) has no widget menu. On VX2 Plus, hold the toggle and turn on Display › Widgets › Navigation."),
+            DisplayStep("notifications", "Allow navigation notifications for Google Maps. Give Ruta notification access."),
+            DisplayStep("electric_moped", "In Ruta, turn on Navigate › Scooter display."),
+            DisplayStep("map", "Start navigation in Google Maps. Check the next turn in Ruta and on the scooter.")
+        ),
         diagnostics = setOf(DiagTool.HERO_STATS_PROBE, DiagTool.HERO_DISPLAY_TEST, DiagTool.ROAD_WIDTH_TEST, DiagTool.HERO_UNIT_RESET),
         maxKmh = 80
     )

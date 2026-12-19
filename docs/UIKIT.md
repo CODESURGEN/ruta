@@ -364,8 +364,7 @@ overlay in one; `Motion.fadeThrough` closes the outgoing gate at once and opens 
 dial (Battery sheet) and the F / R pack labels (Front / Rear pack sheets).
 
 ### Scooter display setup — `DisplaySetup` (NavigateScreen.kt)
-`object DisplaySetup { const val TITLE; class Step(icon, text, note?); val STEPS; fun isDone(context); fun
-markDone(context); fun stepsView(context): View }` — the four numbered steps shared by Navigate's setup sheet and
+`DisplaySetup.stepsView(context, steps)` shows the active profile's `DisplayStep` list in Navigate's setup sheet and
 onboarding's optional "Directions on your scooter" page. Done is saved once per phone (prefs `companion`,
 `display_setup_done`).
 

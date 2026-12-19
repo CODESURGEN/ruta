@@ -48,9 +48,14 @@ private fun heroMatchesToday(root: File) {
     val nav = caps.nav ?: error("Hero has turn-by-turn")
     check(nav.roadChars == RoadNames.TFT_CHARS && nav.sendsEta && nav.sendsNextTurn)
     check(nav.maneuvers == Maneuver.heroSymbols())
-    // Display setup steps = NavigateScreen's DisplaySetup.STEPS.
-    val steps = Regex("""Step\("[^"]*",\s*"([^"]*)"""").findAll(File(root, "NavigateScreen.kt").readText()).map { it.groupValues[1] }.toList()
-    check(caps.displaySetupSteps == steps) { "display steps ${caps.displaySetupSteps} vs $steps" }
+    // The Go has no widget menu. Only the Plus instructions should require Widgets.
+    val steps = caps.displaySetupSteps.map { it.text }
+    check(steps.any { "VX2 Go" in it && "no widget" in it })
+    check(steps.single { "Widgets" in it }.contains("VX2 Plus"))
+    check(steps.any { "Google Maps" in it && "notification access" in it })
+    for (screen in listOf("NavigateScreen.kt", "Onboarding.kt")) {
+        check(Regex("""DisplaySetup.stepsView\(ctx, .*displaySetupSteps\)""").containsMatchIn(File(root, screen).readText()))
+    }
     // Cluster features: caller, counts, music, sender alerts on the song line, clock, buttons.
     check(caps.callerName && caps.missedCounts && caps.clusterClock && caps.handlebarAnswer)
     check(caps.music == MusicStyle.TITLE_AND_ARTIST && caps.message == MessageStyle.SONG_LINE_OPT_IN && caps.clusterOutputs)

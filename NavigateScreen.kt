@@ -106,7 +106,7 @@ class NavigateScreen(private val host: Host) : Screen {
         scaffold.haptic(HapticFeedbackConstants.CLOCK_TICK)
         render(System.currentTimeMillis())
     }
-    // T1: the TFT shows directions only with its Navigation widget on. A row until done, then an info button.
+    // Setup stays available from the info button after the rider selects Done.
     private val setupRow = ListItem(ctx, "Scooter display setup", null, "tune", IconView(ctx, "chevron_right")) { showSetup() }
     private val setupAction = bar.addAction("info", "Scooter display setup") { showSetup() }
     private var setupDone = DisplaySetup.isDone(ctx)
@@ -653,7 +653,7 @@ class NavigateScreen(private val host: Host) : Screen {
         setupSheet?.takeIf { it.isShowing }?.let { return }
         val done = ActionButton(ctx, "Done", ButtonVariant.FILLED, size = ButtonSize.MEDIUM) { finishSetup() }
         val content = ctx.column().apply {
-            addView(DisplaySetup.stepsView(ctx), ctx.params())
+            addView(DisplaySetup.stepsView(ctx, host.caps.displaySetupSteps), ctx.params())
             addView(done, ctx.params(Spacing.XL))
         }
         setupSheet = host.showSheet(content, DisplaySetup.TITLE)?.apply { onDismiss = { if (setupSheet === this) setupSheet = null } }
@@ -819,26 +819,11 @@ class NavigateScreen(private val host: Host) : Screen {
     }
 }
 
-/**
- * Scooter display (TFT) setup, POLISH T1/T2: the TFT shows directions only while its Navigation
- * widget is on. Four short numbered steps with icons (the path on the scooter: long-press the
- * handlebar toggle button › Menu › Display › Widgets › Navigation › on), shared by Navigate's sheet
- * and onboarding's "Directions on your scooter" step. "Done" is remembered in the "companion"
- * preferences (already loaded at startup), for all scooters on this phone.
- */
+/** Shared instructions for onboarding and Navigate. Done hides the guide, with no effect on forwarding. */
 object DisplaySetup {
     const val TITLE = "Scooter display setup"
     private const val PREFS = "companion"
     private const val KEY = "display_setup_done"
-
-    class Step(val icon: String, val text: String, val note: String? = null)
-
-    val STEPS = listOf(
-        Step("sports_motorsports", "Long-press the toggle button", "Handlebar"),
-        Step("settings", "Menu › Display"),
-        Step("navigation", "Widgets › Navigation"),
-        Step("check_circle", "Turn it on")
-    )
 
     fun isDone(context: Context): Boolean =
         runCatching { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY, false) }.getOrDefault(false)
@@ -848,28 +833,24 @@ object DisplaySetup {
     }
 
     /**
-     * Numbered steps: the number in a 32 dp tonal circle, the step (Body L, one optional note), its
+     * Numbered steps: the number in a 32 dp tonal circle, the instruction (Body L), its
      * icon at the end. Each step is one accessibility node ("Step 1 of 4: …").
      */
-    fun stepsView(context: Context): View = context.column().apply {
+    fun stepsView(context: Context, steps: List<DisplayStep>): View = context.column().apply {
         val circle = 32
-        STEPS.forEachIndexed { index, step ->
+        steps.forEachIndexed { index, step ->
             val number = context.singleLine("${index + 1}", Typography.titleSmall, Theme.onSecondaryContainer).tabular().apply {
                 gravity = Gravity.CENTER
                 background = RoundedShapeDrawable(Theme.secondaryContainer, context.dpf(Shapes.FULL))
             }
-            val texts = context.column().apply {
-                addView(context.textView(step.text, Typography.bodyLarge, Theme.onSurface), LinearLayout.LayoutParams(MATCH, WRAP))
-                if (step.note != null) addView(context.singleLine(step.note, Typography.bodyMedium, Theme.onSurfaceVariant), LinearLayout.LayoutParams(MATCH, WRAP))
-            }
+            val texts = context.textView(step.text, Typography.bodyLarge, Theme.onSurface)
             val row = context.row().apply {
                 minimumHeight = context.dp(Spacing.TOUCH)
                 addView(number, LinearLayout.LayoutParams(context.dp(circle), context.dp(circle)))
                 addView(texts, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = context.dp(Spacing.L); marginEnd = context.dp(Spacing.L) })
                 addView(IconView(context, step.icon, tint = Theme.onSurfaceVariant), LinearLayout.LayoutParams(context.dp(24), context.dp(24)))
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-                contentDescription = "Step ${index + 1} of ${STEPS.size}: ${step.text.replace(" › ", ", ")}" +
-                    (step.note?.let { ", $it" } ?: "")
+                contentDescription = "Step ${index + 1} of ${steps.size}: ${step.text.replace(" › ", ", ")}"
                 for (i in 0 until childCount) getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
             }
             addView(row, LinearLayout.LayoutParams(MATCH, WRAP).apply { if (index > 0) topMargin = context.dp(Spacing.S) })

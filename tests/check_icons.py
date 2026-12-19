@@ -40,7 +40,7 @@ PATTERNS = [
     rf'\b(?:ActionButton|Chip)\(\s*{ARG},\s*{TEXT},\s*{ARG},\s*{NAME}',
     rf'\b(?:ListItem|SwitchListItem)\(\s*{ARG},\s*{TEXT},\s*{ARG},\s*{NAME}',
     # explain sheets, SpecGrid/SummaryStrip cells, display-setup steps: (icon, text, ...)
-    rf'\b(?:explain|ExplainSheet|Step)\(\s*{NAME}',
+    rf'\b(?:explain|ExplainSheet|DisplayStep)\(\s*{NAME}',
     rf'\.add\(\s*{NAME},\s*{TEXT}',
     # named arguments
     rf'\b(?:icon|emptyIcon|iconName|leadingIcon)\s*=\s*{NAME}',

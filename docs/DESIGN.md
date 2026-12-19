@@ -145,12 +145,11 @@ setup (optional; primary "Done", secondary "Later") → Done (ignition sweep, la
 
 ### Navigate
 - Hero = **TFT-style preview** card (big turn glyph, distance Display M, road Title L, arrival clock + time left +
-  km left), status dot "on scooter" when frames are acknowledged.
+  km left), status "Sent" after a successful Bluetooth write.
 - Range check chip under the preview while a route is active: "12 km spare", "Tight · 3 km spare", "Short by 4 km".
 - Primary: extended FAB "Maps" → opens Google Maps (the rider starts navigation there).
-- Setup rows only when needed: notification access (warning icon + "Allow" tonal button); "Scooter display setup"
-  → sheet with 4 numbered steps, each with an icon: 1 Long-press the toggle button · 2 Menu → Display ·
-  3 Widgets → Navigation · 4 Turn it on; "Done" persists and turns the row into an info icon button in the top bar.
+- Setup shows notification access and a link to Maps notification settings while waiting for directions.
+  The guide explains the Go LCD, the Plus widget and the phone settings. "Done" moves the guide to the info button.
 - Toggle "Scooter display" (switch). No text inputs, no paragraphs.
 
 ### Rides — trip receipts
