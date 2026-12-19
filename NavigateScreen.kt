@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -89,6 +90,12 @@ class NavigateScreen(private val host: Host) : Screen {
     private val accessRow = ListItem(ctx, "Notification access", null, "notifications", accessButton) {
         request(AppPermission.NOTIFICATION_ACCESS)
     }
+    private val mapsRow = ListItem(ctx, "Maps notifications", null, "map", IconView(ctx, "chevron_right")) {
+        val settings = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, MapsNavigationListener.MAPS)
+        try { host.activity.startActivity(settings) }
+        catch (_: ActivityNotFoundException) { host.showSnackbar("Open Settings › Apps › Maps › Notifications") }
+    }
     private val locationButton = ctx.tonalButton("Allow") { request(AppPermission.LOCATION) }
     private val locationRow = ListItem(ctx, "Location", null, "location_on", locationButton) { request(AppPermission.LOCATION) }
     private val connectButton = ctx.tonalButton("Connect") { connect() }
@@ -154,8 +161,9 @@ class NavigateScreen(private val host: Host) : Screen {
         locationRow.tooltipText = "Counts the distance down between Maps updates"
         scooterRow.tooltipText = "Directions reach the scooter display once it's connected"
         displayRow.tooltipText = "Turn arrow, distance and road on the scooter display"
-        setupRow.tooltipText = "Turn on the Navigation widget on the scooter display"
+        setupRow.tooltipText = "Check the phone and scooter settings for directions"
         setup.addView(accessRow)
+        setup.addView(mapsRow)
         setup.addView(locationRow)
         setup.addView(scooterRow)
         setup.addView(displayRow)
@@ -314,7 +322,7 @@ class NavigateScreen(private val host: Host) : Screen {
         if (frame != null) bindFrame(frame, testing, preview)
         bindStatus(mirror, frame != null)
         bindRange(if (frame != null && !testing) rangeVerdict(frame) else null)
-        bindSetup(link)
+        bindSetup(link, preview)
         bindDisplayCaps()
 
         hero.contentDescription = if (frame == null) "No route. Start navigation in Google Maps."
@@ -482,7 +490,7 @@ class NavigateScreen(private val host: Host) : Screen {
                 icon = "navigation",
                 title = "Directions",
                 value = ready,
-                meaning = "Start a route in Google Maps. The next turn, its distance and the road then show here and on the scooter display.",
+                meaning = "Start navigation in Google Maps. Ruta reads the next turn from the Maps notification.",
                 rows = listOf("Scooter display" to if (host.isEnabled(Feature.DIRECTIONS)) "On" else "Off"),
                 historyLabel = "Open Maps",
                 onHistory = { openMaps() }
@@ -573,12 +581,22 @@ class NavigateScreen(private val host: Host) : Screen {
 
     // ------------------------------------------------------------------ setup rows
 
-    private fun bindSetup(link: LinkStatus) {
+    private fun bindSetup(link: LinkStatus, preview: NavPreview) {
         val access = host.permission(AppPermission.NOTIFICATION_ACCESS)
-        // A running listener proves access even if the host can't tell.
-        val accessOk = access == PermissionState.GRANTED || access == PermissionState.NOT_NEEDED || NavBridge.listenerConnected
-        accessRow.visible(!accessOk)
-        if (!accessOk) accessButton.text = if (access == PermissionState.BLOCKED) "Settings" else "Allow"
+        // A grant alone does not mean Android is delivering notifications.
+        val disconnected = !preview.listenerConnected && !host.demoActive && access != PermissionState.NOT_NEEDED
+        accessRow.visible(disconnected)
+        if (disconnected) {
+            val granted = access == PermissionState.GRANTED
+            accessRow.setSupporting(if (granted) "Listener offline. Check access for Ruta." else "Needed", Theme.error)
+            accessButton.text = if (granted || access == PermissionState.BLOCKED) "Settings" else "Allow"
+        }
+        val waiting = preview.listenerConnected && !preview.hasRoute && !host.demoActive
+        mapsRow.visible(waiting)
+        if (waiting) mapsRow.setSupporting(
+            if (NavBridge.hasMapsNotification) "Waiting for a turn. Ruta reads English directions."
+            else "No route received. Tap to check Maps navigation notifications."
+        )
 
         val location = host.permission(AppPermission.LOCATION)
         val fine = ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED

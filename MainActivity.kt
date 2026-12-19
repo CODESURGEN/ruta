@@ -371,6 +371,15 @@ class MainActivity : Activity(), Host {
     override fun onResume() {
         super.onResume()
         PhoneBridge.refreshAccess()
+        // Access can stay granted after Android disconnects the listener. On reconnect it reads
+        // active notifications, including a Maps route that started while it was disconnected.
+        if (!Demo.active && !NavBridge.listenerConnected && notificationAccess()) {
+            runCatching {
+                android.service.notification.NotificationListenerService.requestRebind(
+                    ComponentName(this, MapsNavigationListener::class.java)
+                )
+            }
+        }
         if (listenerAccessAsked) {
             listenerAccessAsked = false
             if (!notificationAccess()) showSnackbar("Toggle greyed out? App info › ⋮ › Allow restricted settings", "App info") { openAppSettings() }

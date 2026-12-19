@@ -11,6 +11,14 @@ private fun parse(title: String?, text: String? = null, sub: String? = "Arrive 4
     MapsNavigationParser.parse(title, text, sub, short, progress, max)
 
 private fun parser() {
+    check(isMapsNavigation(true, false, null, null))
+    check(isMapsNavigation(false, true, "Maps.Navigation", null))
+    check(isMapsNavigation(false, true, null, "navigation"))
+    check(isMapsNavigation(false, true, null, "NAVIGATION_GUIDANCE"))
+    check(!isMapsNavigation(false, false, null, "navigation"))
+    check(!isMapsNavigation(false, true, null, "navigation_tips"))
+    check(!isMapsNavigation(false, true, null, null))
+
     // Verbatim from notif2.txt (Maps 26.46, ProgressStyle): title, subText, shortCriticalText, progress 0/3389.
     val dump = checkNotNull(parse("120 m · Turn left onto Swami Vidyananda Ln", null, "Arrive 3:45 pm", "120 m", 0, 3389))
     eq(dump.distanceMeters, 120, "dump distance"); eq(dump.remainingMeters, 3389, "dump remaining")

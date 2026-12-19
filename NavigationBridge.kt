@@ -49,6 +49,8 @@ object NavBridge {
     var raw: String = ""; private set
     var updatedAt = 0L; private set
     var listenerConnected = false; private set
+    /** A navigation notification can arrive before the first usable turn. */
+    var hasMapsNotification = false; private set
     /** Set when Maps ends navigation; the link sends one exit frame and clears it. */
     var exitPending = false
     /** Diagnostics log (logcat tag Ruta + log file), also when only the listener service runs. */
@@ -101,12 +103,14 @@ object NavBridge {
 
     fun connected(value: Boolean) = onMain {
         listenerConnected = value
+        if (!value) hasMapsNotification = false
         if (!value && cue != null) { cue = null; exitPending = true; resetCountdown() }
         updateLocation()
         changed()
     }
 
     fun update(next: MapsCue?, rawText: String) = onMain {
+        hasMapsNotification = true
         if (rawText != raw) log(MapsNavigationParser.describe(next, rawText))
         raw = rawText
         if (next != null) {
@@ -127,6 +131,7 @@ object NavBridge {
     }
 
     fun end() = onMain {
+        hasMapsNotification = false
         if (cue != null) log("Maps navigation ended")
         cue = null; raw = ""; exitPending = true; lastExtrasKey = ""
         resetCountdown()
@@ -274,8 +279,11 @@ class MapsNavigationListener : NotificationListenerService() {
 
     private fun onMapsNotification(sbn: StatusBarNotification) {
         val notification = sbn.notification
-        val navigation = notification.category == Notification.CATEGORY_NAVIGATION ||
-            (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && notification.group.orEmpty().contains("navigation", ignoreCase = true))
+        val navigation = isMapsNavigation(
+            notification.category == Notification.CATEGORY_NAVIGATION,
+            notification.flags and Notification.FLAG_ONGOING_EVENT != 0,
+            notification.group, notification.channelId
+        )
         if (!navigation) return
         val extras = notification.extras
         runCatching { MapsExtras.dump(extras) }.getOrNull()?.let { (dump, key) -> NavBridge.extras(dump, key) }

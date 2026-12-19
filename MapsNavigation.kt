@@ -3,6 +3,11 @@ package dev.codesurgen.ruta
 import java.time.LocalDateTime
 import java.util.Locale
 
+/** Only applied to Google Maps. Some ongoing notifications identify navigation by channel. */
+fun isMapsNavigation(categoryIsNavigation: Boolean, ongoing: Boolean, group: String?, channel: String?): Boolean =
+    categoryIsNavigation || (ongoing && (group.orEmpty().contains("navigation", ignoreCase = true) ||
+        channel.equals("navigation", ignoreCase = true) || channel.equals("navigation_guidance", ignoreCase = true)))
+
 /** One parsed Google Maps navigation update. */
 data class MapsCue(
     val turn: Int,
@@ -198,8 +203,9 @@ object MapsNavigationParser {
     }
 
     /** First "for/in/after/within <distance>" phrase anywhere in [value], in metres. */
-    fun phraseDistance(value: String): Int? =
-        PHRASE_DISTANCE.find(normalise(value) ?: return null)?.groupValues?.get(1)?.let(::distanceMeters)
+    fun phraseDistance(value: String): Int? {
+        return PHRASE_DISTANCE.find(normalise(value) ?: return null)?.groupValues?.get(1)?.let(::distanceMeters)
+    }
 
     fun arrival(value: String?): Pair<Int, Int>? {
         val match = ARRIVAL.find(normalise(value) ?: return null) ?: return null
