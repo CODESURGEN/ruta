@@ -253,6 +253,8 @@ fun main() {
     check(NavDisplay.of(available = true, sending = true, ackedAt = 1_000, error = null, now = 6_001) == NavDisplay.PREPARING)
     check(NavDisplay.of(available = true, sending = true, ackedAt = 0, error = null, now = 100) == NavDisplay.PREPARING)
     check(NavDisplay.of(available = true, sending = true, ackedAt = 1_000, error = 3, now = 9_000) == NavDisplay.REJECTED)
+    // A later failed write must take precedence over a recent successful write.
+    check(NavDisplay.of(available = true, sending = true, ackedAt = 1_000, error = 3, now = 1_500) == NavDisplay.REJECTED)
     check(NavDisplay.of(available = true, sending = true, ackedAt = 0, error = -1, now = 100) == NavDisplay.REJECTED)
     check(NavDisplay.of(available = true, sending = false, ackedAt = 1_000, error = null, now = 2_000) == NavDisplay.PREPARING)
     check(NavDisplay.of(available = false, sending = false, ackedAt = 0, error = null, now = 100) == NavDisplay.UNAVAILABLE)

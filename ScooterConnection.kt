@@ -93,6 +93,13 @@ class ScooterConnection(
     /** 0x0303 outcomes: last TCU acknowledgement (elapsedRealtime, 0 = none) and last final failure (GATT status, -1 = could not start). */
     var navigationAckedAt = 0L; private set
     var navigationError: Int? = null; private set
+    // A write for Maps can still be in flight when the user starts a display test, or vice versa.
+    private var navSession = 0L
+    private fun resetNavOutcome() {
+        navSession++
+        navigationAckedAt = 0L
+        navigationError = null
+    }
     /** READY without a 0x0303 characteristic: turn-by-turn can never be shown. */
     var navigationMissing = false; private set
     private var lastNavFrame: NavFrame? = null
@@ -266,7 +273,8 @@ class ScooterConnection(
         resetAttempt(); retriedConnect = false; bmsPeriodIndex = 0; lastBmsAt = 0
         probedStats = false; probing = false; lastRawHex = ""; lastRawLogAt = 0; autoProbed = false
         navigationSending = false; lastNavFrame = null; lastNavSentAt = 0; lastNavLogKey = null
-        navigationAckedAt = 0; navigationError = null; navigationMissing = false
+        resetNavOutcome()
+        navigationMissing = false
         testKind = null; testStartedAt = 0
         resetPhoneFeeds()
         PhoneBridge.removeListener(phoneListener)
@@ -615,6 +623,7 @@ class ScooterConnection(
         // Subscribe to the handlebar channel on every connection: the TCU treats the phone as a
         // cluster client (and shows turn-by-turn) only once this CCCD is set.
         if (characteristic(Tcu.ICBT_CONTROL) != null) notify(Tcu.ICBT_CONTROL, critical = false)
+        else log("No 0x0306 characteristic. The display may ignore directions.")
         requestBms(0, schedule = true)
         marker(::onReady)
     }
@@ -622,6 +631,7 @@ class ScooterConnection(
     private fun onReady() {
         if (phase != LinkPhase.CONNECTING) return
         timeout?.let(main::removeCallbacks)
+        navigationMissing = characteristic(Tcu.NAV_INFO) == null
         phase = LinkPhase.READY
         lastTcuHeartbeat = SystemClock.elapsedRealtime()
         if (reconnecting) { log("Reconnected after ${reconnectAttempts} attempt(s)"); stopReconnecting() }
@@ -631,7 +641,6 @@ class ScooterConnection(
         watchHeartbeat(generation)
         keepStatsFlowing(generation)
         if (characteristic(Tcu.PHONE_STATE) == null) log("No 0x0301 characteristic: the cluster's phone status cannot be set")
-        navigationMissing = characteristic(Tcu.NAV_INFO) == null
         if (navigationMissing) log("No 0x0303 characteristic: turn-by-turn is unavailable on this scooter")
         val missingIcbt = listOf(Tcu.CALLER_INFO, Tcu.MUSIC_INFO, Tcu.MUSIC_META).filter { characteristic(it) == null }
         if (missingIcbt.isNotEmpty()) log("No ${missingIcbt.joinToString { "0x" + it.short() }} characteristic: caller/music on the display is limited")
@@ -853,6 +862,7 @@ class ScooterConnection(
         // Callers check the link first; a status here would read as a link error on an idle connection.
         if (phase != LinkPhase.READY) { log("${kind.label} needs a connected scooter"); return }
         testKind = kind; testStartedAt = SystemClock.elapsedRealtime()
+        resetNavOutcome()
         log(when (kind) {
             NavTest.DISPLAY -> "Display test started: sending a test route for 40 s"
             NavTest.ROAD_WIDTH -> "Road-name width test started: road names of ${ROAD_WIDTH_NAMES.first().length}–${ROAD_WIDTH_NAMES.last().length} digits, one every 4 s"
@@ -894,6 +904,7 @@ class ScooterConnection(
         val finished = testKind
         if (test == null && finished != null) {
             testKind = null
+            resetNavOutcome()
             log("${finished.label} finished")
             if (NavBridge.cue == null) NavBridge.exitPending = true
         }
@@ -902,7 +913,7 @@ class ScooterConnection(
         val frame = (if (test != null) testFrame(test, now, uptime) else NavBridge.frame(now)) ?: return
         if (frame == lastNavFrame && uptime - lastNavSentAt < 900) return
         val bytes = frame.encode()
-        if (!navigationSending) { log("Turn-by-turn started"); navigationAckedAt = 0; navigationError = null }
+        if (!navigationSending) { log("Turn-by-turn started"); resetNavOutcome() }
         write(Tcu.NAV_INFO, bytes, critical = false, maxTries = 2, replaceable = true, priority = true)
         navigationSending = true; lastNavFrame = frame; lastNavSentAt = uptime
         // One line per Maps update, maneuver or test step; countdown ticks are not logged.
@@ -1079,7 +1090,7 @@ class ScooterConnection(
     private enum class Kind { READ, WRITE, DESCRIPTOR, MARKER }
     private class GattOp(
         val kind: Kind, val uuid: UUID?, val label: String, val critical: Boolean, val maxTries: Int,
-        val replaceable: Boolean = false, val start: (BluetoothGatt) -> Boolean
+        val replaceable: Boolean = false, val navSession: Long = 0, val start: (BluetoothGatt) -> Boolean
     ) {
         var tries = 0
     }
@@ -1109,7 +1120,7 @@ class ScooterConnection(
     })
 
     private fun write(uuid: UUID, value: ByteArray, critical: Boolean, maxTries: Int = 3, replaceable: Boolean = false, priority: Boolean = false) =
-        enqueue(GattOp(Kind.WRITE, uuid, "write ${uuid.short()}", critical, maxTries, replaceable) { g ->
+        enqueue(GattOp(Kind.WRITE, uuid, "write ${uuid.short()}", critical, maxTries, replaceable, navSession) { g ->
             val c = characteristic(uuid) ?: return@GattOp false
             // Write with response; fall back if the characteristic only allows no-response.
             val type = if (c.properties and BluetoothGattCharacteristic.PROPERTY_WRITE == 0 &&
@@ -1185,7 +1196,11 @@ class ScooterConnection(
         running = null
         watchdog?.let(main::removeCallbacks); watchdog = null
         when {
-            code == BluetoothGatt.GATT_SUCCESS -> { queue.pollFirst(); writeOutcome(op, null) }
+            code == BluetoothGatt.GATT_SUCCESS -> {
+                if (kind == Kind.DESCRIPTOR && uuid == Tcu.ICBT_CONTROL) log("Subscribed to display controls (0x0306)")
+                queue.pollFirst()
+                writeOutcome(op, null)
+            }
             op.tries < op.maxTries -> log("${op.label} failed (GATT $code); retrying")
             else -> { queue.pollFirst(); writeOutcome(op, code); giveUp(op, "failed (GATT $code)") }
         }
@@ -1198,7 +1213,10 @@ class ScooterConnection(
         if (op.kind != Kind.WRITE || uuid == null) return
         val now = SystemClock.elapsedRealtime()
         if (failure == null) ackedAt[uuid] = now else failedAt[uuid] = now
-        if (uuid == Tcu.NAV_INFO) {
+        if (uuid == Tcu.NAV_INFO && op.navSession == navSession) {
+            if (failure == null && navigationSending && (navigationAckedAt == 0L || navigationError != null)) {
+                log("Navigation write succeeded (0x0303)")
+            }
             if (failure == null) { navigationAckedAt = now; navigationError = null } else navigationError = failure
         }
         if (failure != null && (uuid == Tcu.MUSIC_INFO || uuid == Tcu.MUSIC_META)) {

@@ -24,11 +24,11 @@ import java.util.Locale
 /*
  * Navigate tab (DESIGN › Navigate, POLISH N1/T1). Hero: a preview of exactly what the scooter
  * display is sent (NavBridge.frame(): turn glyph, distance as encoded, road as abbreviated for the
- * TFT, arrival clock, time left, km left) with a status dot that says "On scooter" only when the TCU
- * acknowledged a recent frame. While Maps isn't navigating the same card shows a muted ghost of that
+ * TFT, arrival clock, time left, km left) with a status dot that says "Sent" after a recent
+ * successful Bluetooth write. While Maps isn't navigating the same card shows a muted ghost of that
  * layout under "Start in Maps". Tapping the hero explains it (Host.explain); the extended FAB "Maps"
  * is the one action. Setup rows appear only when something is missing; "Scooter display setup"
- * (the TFT's Navigation widget, DisplaySetup) shows until the rider marks it done, then lives in the
+ * (DisplaySetup) shows until the rider marks it done, then lives in the
  * top bar as an info button. No text inputs and no paragraphs. Main thread only; no I/O here except
  * the already-loaded "companion" preferences.
  *
@@ -49,9 +49,9 @@ class NavigateScreen(private val host: Host) : Screen {
 
     /** What the status dot claims about the scooter display (labels ≤ 2 words; [spoken] is the long form). */
     private enum class Mirror(val label: String, val tone: Tone, val spoken: String) {
-        LIVE("On scooter", Tone.PRIMARY, "Showing on the scooter display"),
-        SENDING("Sending", Tone.WARNING, "Waiting for the scooter display to confirm"),
-        REJECTED("Not shown", Tone.ERROR, "The scooter display didn't accept directions"),
+        LIVE("Sent", Tone.PRIMARY, "Ruta sent directions to the scooter"),
+        SENDING("Sending", Tone.WARNING, "Waiting for the Bluetooth write to complete"),
+        REJECTED("Send failed", Tone.ERROR, "Ruta could not send directions"),
         CONNECTING("Connecting", Tone.SECONDARY, "Connecting to the scooter"),
         OFFLINE("Offline", Tone.NEUTRAL, "Scooter not connected; preview only"),
         OFF("Display off", Tone.NEUTRAL, "Directions on the scooter display are turned off"),
@@ -400,6 +400,7 @@ class NavigateScreen(private val host: Host) : Screen {
     }
 
     private fun mirror(preview: NavPreview, link: LinkStatus, testing: Boolean): Mirror = when {
+        testing && preview.display == NavDisplay.REJECTED -> Mirror.REJECTED
         testing -> Mirror.TEST
         !host.isEnabled(Feature.DIRECTIONS) -> Mirror.OFF
         link.phase == LinkPhase.CONNECTING -> Mirror.CONNECTING
@@ -425,7 +426,6 @@ class NavigateScreen(private val host: Host) : Screen {
                 else -> Theme.onSurfaceVariant
             })
             if (mirror == Mirror.REJECTED && previous != null && previous != Mirror.REJECTED && shown && route) {
-                // Most often the TFT's Navigation widget is off: offer the setup steps.
                 host.showSnackbar("Couldn't show directions on the scooter", "Setup") { showSetup() }
             }
         }
@@ -463,6 +463,7 @@ class NavigateScreen(private val host: Host) : Screen {
         val sheet = if (route) {
             val rows = ArrayList<Pair<String, String>>()
             rows += "Scooter display" to mirror.label
+            if (mirror == Mirror.REJECTED) host.navPreview.error?.let { rows += "Bluetooth" to if (it < 0) "Write could not start" else "GATT $it" }
             fullRoad?.let { rows += "Road" to it }
             thenTurn?.let { rows += "Then" to Icons.turnDescription(it) }
             rows += arrival.what to arrival.display
@@ -473,7 +474,7 @@ class NavigateScreen(private val host: Host) : Screen {
                 title = Icons.turnDescription(lastTurn),
                 value = distance.text.toString().ifEmpty { "—" },
                 unit = distanceUnit.text.toString().ifEmpty { null },
-                meaning = "The next turn and the distance to it, exactly as the scooter display shows them.",
+                meaning = "Check the turn arrow and distance on the scooter. Ruta cannot check what the display shows.",
                 rows = rows,
                 historyLabel = "Open Maps",
                 onHistory = { openMaps() }
