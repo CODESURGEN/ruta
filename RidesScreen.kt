@@ -222,11 +222,17 @@ class RidesScreen(private val host: Host) : Screen {
         return true
     }
 
+    private var composeTagFilter: RideTag? = null
+
     private fun ridesCallbacks(): RidesCallbacks = RidesCallbacks(
         onFixHint = { fixHint() },
         onWeekDistance = { explainWeek(WeekStat.DISTANCE) },
         onWeekCount = { explainWeek(WeekStat.RIDES) },
         onWeekTop = { explainWeek(WeekStat.TOP_SPEED) },
+        onSelectTagFilter = { tag ->
+            composeTagFilter = tag
+            syncComposeState()
+        },
         onOpenRide = { ride -> openFromList(ride) },
         onShowOlder = { limit += PAGE; loadList() },
         onRetry = { loadList() },
@@ -270,8 +276,43 @@ class RidesScreen(private val host: Host) : Screen {
             } else if (ride != null && listLoaded && detailJob?.isActive != true && pts.size < 2) {
                 chart.showEmpty("No speed data", "speed")
             }
-        }
+        },
+        onSetRideTag = { tag ->
+            val ride = openRide ?: return@RidesCallbacks
+            val cur = SafetyStore.getRideAnnotation(ctx, ride.id)
+            SafetyStore.setRideAnnotation(ctx, ride.id, cur.copy(tag = tag))
+            syncComposeState()
+        },
+        onEditRideNote = { editRideNote() }
     )
+
+    private fun editRideNote() {
+        val ride = openRide ?: return
+        val cur = SafetyStore.getRideAnnotation(ctx, ride.id)
+        val field = android.widget.EditText(ctx).apply {
+            setText(cur.note)
+            hint = "Short note about this ride"
+            setTextColor(Theme.onSurface)
+            setHintTextColor(Theme.onSurfaceVariant)
+            setSelection(text.length)
+        }
+        var sheet: BottomSheet? = null
+        val save = ctx.filledButton("Save") {
+            SafetyStore.setRideAnnotation(ctx, ride.id, cur.copy(note = field.text.toString()))
+            sheet?.dismiss()
+            syncComposeState()
+        }
+        val cancel = ctx.actionButton("Cancel", ButtonVariant.TEXT) { sheet?.dismiss() }
+        val row = ctx.row().apply {
+            addView(cancel, LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(save, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }
+        val content = ctx.column().apply {
+            addView(field, ctx.params())
+            addView(row, ctx.params(Spacing.L))
+        }
+        sheet = host.showSheet(content, "Ride note")
+    }
 
     private fun syncComposeState() {
         val hintTitle = when (hint) {
@@ -286,6 +327,8 @@ class RidesScreen(private val host: Host) : Screen {
         }
         val weekStats = RideMath.stats(weekRides)
         val weekDist = Amounts.distance(weekStats.distanceM)
+        val annotations = SafetyStore.loadAllAnnotations(ctx)
+        val savingsCfg = SafetyStore.loadSavings(ctx)
         val open = openRide
         val detailState = if (composeDetailOpen && open != null) {
             val fromPlace = open.startPlace?.trim()?.ifEmpty { null } ?: "Start"
@@ -301,6 +344,8 @@ class RidesScreen(private val host: Host) : Screen {
             val peak = Amounts.speed(open.peakKmh)
             val avg = Amounts.speed(open.avgKmh)
             val eff = Amounts.efficiency(open.kmPerPercent)
+            val ann = annotations[open.id] ?: RideAnnotation()
+            val econ = SavingsMath.compute(open.distanceKm, open.batteryUsed, savingsCfg)
             RideDetailUiState(
                 ride = open,
                 dateTitle = RideTitle.dateTime(ctx, open),
@@ -318,9 +363,20 @@ class RidesScreen(private val host: Host) : Screen {
                 usedVal = usedAmt.value, usedUnit = usedAmt.unit.ifEmpty { null },
                 effVal = eff.value, effUnit = eff.unit.ifEmpty { null },
                 scrubLabel = composeScrubLabel.ifEmpty { Amounts.duration(open.movingS).text },
-                scrubTimestamp = composeScrubTime
+                scrubTimestamp = composeScrubTime,
+                tag = ann.tag,
+                note = ann.note,
+                costText = "Elec ${SavingsMath.formatInr(econ.electricityCost)}",
+                savedText = SavingsMath.formatInr(econ.saved)
             )
         } else null
+
+        val taggedGroups = composeDayGroups.map { grp ->
+            grp.copy(items = grp.items.map { item ->
+                val tag = annotations[item.ride.id]?.tag ?: RideTag.NONE
+                if (tag == item.tag) item else item.copy(tag = tag)
+            })
+        }
 
         uiState.value = RidesUiState(
             detailOpen = composeDetailOpen,
@@ -339,7 +395,8 @@ class RidesScreen(private val host: Host) : Screen {
             empty = listLoaded && composeDayGroups.isEmpty(),
             canConnect = host.linkPhase == LinkPhase.IDLE,
             hasOlder = composeHasOlder,
-            dayGroups = composeDayGroups,
+            selectedTagFilter = composeTagFilter,
+            dayGroups = taggedGroups,
             detail = detailState
         )
     }

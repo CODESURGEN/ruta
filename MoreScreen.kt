@@ -357,7 +357,22 @@ class MoreScreen(private val host: Host) : Screen {
         onExportCsv = { exportCsv() },
         onOpenDiagnostics = { openDiagnostics() },
         onOpenSource = { openSource() },
-        onOpenLicences = { openLicences() }
+        onOpenLicences = { openLicences() },
+        onOpenSos = { openSosSheet() },
+        onTriggerSos = { host.triggerSos() },
+        onToggleCrashDetection = { on ->
+            val cur = SafetyStore.loadSos(ctx)
+            SafetyStore.saveSos(ctx, cur.copy(crashDetectionEnabled = on))
+            syncComposeState()
+        },
+        onToggleTheftWatch = { on ->
+            SafetyStore.setTheftWatchEnabled(ctx, on)
+            syncComposeState()
+        },
+        onOpenOfficialApp = { host.openOfficialApp() },
+        onOpenGeofences = { openGeofencesSheet() },
+        onOpenServiceReminders = { openServiceRemindersSheet() },
+        onOpenSavings = { openSavingsSheet() }
     )
 
     private fun syncComposeState() {
@@ -432,6 +447,14 @@ class MoreScreen(private val host: Host) : Screen {
 
         val brands = list.map { it.brand }
         val ver = host.versionName.ifEmpty { FALLBACK_VERSION }
+        val sos = SafetyStore.loadSos(ctx)
+        val zones = SafetyStore.loadZones(ctx)
+        val activeZones = zones.count { it.enabled }
+        val reminders = SafetyStore.loadReminders(ctx)
+        val odo = host.currentOdometerKm ?: 0.0
+        val dueCount = reminders.count { it.isDue(odo) }
+        val savings = SafetyStore.loadSavings(ctx)
+
         uiState.value = MoreUiState(
             scooters = scooterItems,
             features = featureItems,
@@ -456,8 +479,187 @@ class MoreScreen(private val host: Host) : Screen {
             versionText = "$ver · ${CapsUi.aboutBrands(host.experimentalOn)}",
             hasSourceRepo = hasRepository(),
             sourceLabel = sourceLabel(),
-            notAffiliatedLines = CapsUi.notAffiliated(host.experimentalOn, brands)
+            notAffiliatedLines = CapsUi.notAffiliated(host.experimentalOn, brands),
+            sosSubtitle = if (sos.contacts.isEmpty()) "Add emergency contacts" else "${sos.contacts.size} contact(s) saved",
+            crashDetectionEnabled = sos.crashDetectionEnabled,
+            theftWatchEnabled = SafetyStore.theftWatchEnabled(ctx),
+            geofenceSubtitle = if (activeZones == 0) "No active zones" else "$activeZones active zone(s)",
+            serviceSubtitle = if (dueCount > 0) "$dueCount service due" else "${reminders.size} reminder(s) active",
+            savingsSubtitle = "₹${Fmt.decimal(savings.electricityRatePerKwh, 1)}/kWh · Petrol ₹${Fmt.decimal(savings.petrolPricePerLitre, 0)}/L"
         )
+    }
+
+    private fun openSosSheet() {
+        val cur = SafetyStore.loadSos(ctx)
+        val contactsField = textField(cur.contacts.joinToString(", "), "Contacts (comma-separated, max 3)").apply {
+            inputType = InputType.TYPE_CLASS_PHONE
+        }
+        val msgField = textField(cur.message, "SOS message").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        fun save() {
+            val list = contactsField.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+            val msg = msgField.text.toString().trim().ifEmpty { "SOS: I need help with my scooter ride." }
+            SafetyStore.saveSos(ctx, cur.copy(contacts = list, message = msg))
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("SOS settings saved")
+        }
+        val content = ctx.column().apply {
+            addView(contactsField, ctx.params())
+            addView(msgField, ctx.params(Spacing.M))
+            if (cur.contacts.isNotEmpty()) {
+                addView(ctx.tonalButton("Dial primary contact", "call") {
+                    dismissSheet()
+                    if (!SafetyStore.dialPrimarySos(host.activity)) host.showSnackbar("No dialer available")
+                }, ctx.params(Spacing.M))
+            }
+            addView(buttons(
+                ctx.actionButton("Cancel", ButtonVariant.TEXT) { dismissSheet() },
+                ctx.filledButton("Save") { save() }
+            ), ctx.params(Spacing.L))
+        }
+        present(content, "SOS emergency")
+    }
+
+    private fun openGeofencesSheet() {
+        val zones = SafetyStore.loadZones(ctx).toMutableList()
+        val group = ListGroup(ctx)
+        group.addView(ListItem(ctx, "Set Park Guard (500 m)", "Alert if scooter leaves parked/current spot", "pin_drop") {
+            dismissSheet()
+            host.addParkGuardZone(500)
+            syncComposeState()
+        })
+        zones.forEach { z ->
+            val state = if (z.enabled) "Active · ${z.radiusM} m" else "Paused · ${z.radiusM} m"
+            group.addView(ListItem(ctx, z.name, state, "pin_drop", ctx.actionButton("Remove", ButtonVariant.TEXT) {
+                zones.removeAll { it.id == z.id }
+                SafetyStore.saveZones(ctx, zones)
+                dismissSheet()
+                syncComposeState()
+                openGeofencesSheet()
+            }) {
+                val updated = zones.map { if (it.id == z.id) it.copy(enabled = !it.enabled) else it }
+                SafetyStore.saveZones(ctx, updated)
+                dismissSheet()
+                syncComposeState()
+                openGeofencesSheet()
+            })
+        }
+        val nameField = textField("", "New zone name (e.g. Home)")
+        val radii = GeoFenceMath.RADIUS_OPTIONS_M
+        var selectedRadius = 500
+        val radiusGroup = ButtonGroup(
+            ctx,
+            radii.map { GroupItem(if (it >= 1000) "${it / 1000} km" else "$it m") },
+            selected = radii.indexOf(500).coerceAtLeast(0)
+        ) { idx -> selectedRadius = radii[idx] }
+        val addBtn = ctx.filledButton("Add at current/parked spot") {
+            val spot = Parking.spot(ctx)?.let { it.lat to it.lng }
+            val name = nameField.text.toString().trim().ifEmpty { "Zone ${zones.size + 1}" }
+            if (spot == null) {
+                host.showSnackbar("Park scooter or enable GPS to capture coordinates")
+                return@filledButton
+            }
+            val next = zones + GeoZone(
+                id = "zone_${System.currentTimeMillis()}",
+                name = name,
+                lat = spot.first,
+                lng = spot.second,
+                radiusM = selectedRadius
+            )
+            SafetyStore.saveZones(ctx, next)
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("Added geo-fence: $name")
+        }
+        val content = ctx.column().apply {
+            addView(group, ctx.params())
+            addView(nameField, ctx.params(Spacing.L))
+            addView(radiusGroup, ctx.params(Spacing.M))
+            addView(addBtn, ctx.params(Spacing.L))
+        }
+        present(content, "Geo-fencing")
+    }
+
+    private fun openServiceRemindersSheet() {
+        val list = SafetyStore.loadReminders(ctx).toMutableList()
+        val odo = host.currentOdometerKm ?: 0.0
+        val group = ListGroup(ctx)
+        list.forEach { rem ->
+            val remKm = rem.remainingKm(odo)
+            val status = when {
+                odo <= 0.0 -> "Every ${rem.intervalKm} km"
+                remKm <= 0.0 -> "Due now (${Fmt.decimal(-remKm, 0)} km overdue)"
+                else -> "In ${Fmt.decimal(remKm, 0)} km (at ${Fmt.decimal(rem.nextDueKm(), 0)} km)"
+            }
+            group.addView(ListItem(ctx, rem.title, status, "tune", ctx.tonalButton("Done") {
+                val updated = list.map { if (it.id == rem.id) it.copy(lastDoneOdoKm = odo) else it }
+                SafetyStore.saveReminders(ctx, updated)
+                dismissSheet()
+                syncComposeState()
+                host.showSnackbar("${rem.title} reset at ${Fmt.decimal(odo, 0)} km")
+            }))
+        }
+        val titleField = textField("", "New reminder (e.g. Belt check)")
+        val intervalField = textField("2000", "Interval (km)").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val addBtn = ctx.filledButton("Add reminder") {
+            val title = titleField.text.toString().trim().ifEmpty { return@filledButton }
+            val interval = intervalField.text.toString().toIntOrNull()?.coerceIn(100, 50_000) ?: 2000
+            val next = list + ServiceReminder("srv_${System.currentTimeMillis()}", title, interval, odo)
+            SafetyStore.saveReminders(ctx, next)
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("Added reminder: $title")
+        }
+        val content = ctx.column().apply {
+            addView(group, ctx.params())
+            addView(titleField, ctx.params(Spacing.L))
+            addView(intervalField, ctx.params(Spacing.S))
+            addView(addBtn, ctx.params(Spacing.L))
+        }
+        present(content, "Service reminders")
+    }
+
+    private fun openSavingsSheet() {
+        val cur = SafetyStore.loadSavings(ctx)
+        val elecField = textField(Fmt.decimal(cur.electricityRatePerKwh, 1), "Electricity rate (₹/kWh)").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val capField = textField(Fmt.decimal(cur.batteryCapacityKwh, 2), "Battery capacity (kWh)").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val petrolField = textField(Fmt.decimal(cur.petrolPricePerLitre, 1), "Petrol price (₹/L)").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        val kmplField = textField(Fmt.decimal(cur.petrolKmPerLitre, 1), "Petrol baseline (km/L)").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        }
+        fun save() {
+            val next = SavingsConfig(
+                electricityRatePerKwh = elecField.text.toString().toDoubleOrNull() ?: cur.electricityRatePerKwh,
+                batteryCapacityKwh = capField.text.toString().toDoubleOrNull() ?: cur.batteryCapacityKwh,
+                petrolPricePerLitre = petrolField.text.toString().toDoubleOrNull() ?: cur.petrolPricePerLitre,
+                petrolKmPerLitre = kmplField.text.toString().toDoubleOrNull() ?: cur.petrolKmPerLitre
+            )
+            SafetyStore.saveSavings(ctx, next)
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("Savings settings saved")
+        }
+        val content = ctx.column().apply {
+            addView(elecField, ctx.params())
+            addView(capField, ctx.params(Spacing.S))
+            addView(petrolField, ctx.params(Spacing.S))
+            addView(kmplField, ctx.params(Spacing.S))
+            addView(buttons(
+                ctx.actionButton("Cancel", ButtonVariant.TEXT) { dismissSheet() },
+                ctx.filledButton("Save") { save() }
+            ), ctx.params(Spacing.L))
+        }
+        present(content, "Electricity & fuel savings")
     }
 
     private fun renderAbout() {

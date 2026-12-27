@@ -426,4 +426,16 @@ interface Host {
 
     /** Persists and applies a new light/dark/system theme preference without altering brand selection. */
     fun setThemeMode(mode: ThemeMode) {}
+
+    /** Opens SOS SMS/share with current scooter name and last known coordinates. */
+    fun triggerSos() {}
+
+    /** Opens the scooter manufacturer's official app for remote/encrypted actions. */
+    fun openOfficialApp() {}
+
+    /** Adds a temporary geo-fence around the current/parked location. */
+    fun addParkGuardZone(radiusM: Int) {}
+
+    /** Live odometer (km) when reported by the active scooter, or null. */
+    val currentOdometerKm: Double? get() = null
 }

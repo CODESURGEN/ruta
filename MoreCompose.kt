@@ -81,7 +81,13 @@ data class MoreUiState(
     val versionText: String = "1.1.0",
     val hasSourceRepo: Boolean = false,
     val sourceLabel: String = "",
-    val notAffiliatedLines: List<String> = emptyList()
+    val notAffiliatedLines: List<String> = emptyList(),
+    val sosSubtitle: String = "Add emergency contacts",
+    val crashDetectionEnabled: Boolean = false,
+    val theftWatchEnabled: Boolean = false,
+    val geofenceSubtitle: String = "No active zones",
+    val serviceSubtitle: String = "2 reminders active",
+    val savingsSubtitle: String = "₹8/kWh · Petrol ₹102/L"
 )
 
 class MoreCallbacks(
@@ -101,7 +107,15 @@ class MoreCallbacks(
     val onExportCsv: () -> Unit,
     val onOpenDiagnostics: () -> Unit,
     val onOpenSource: () -> Unit,
-    val onOpenLicences: () -> Unit
+    val onOpenLicences: () -> Unit,
+    val onOpenSos: () -> Unit,
+    val onTriggerSos: () -> Unit,
+    val onToggleCrashDetection: (Boolean) -> Unit,
+    val onToggleTheftWatch: (Boolean) -> Unit,
+    val onOpenOfficialApp: () -> Unit,
+    val onOpenGeofences: () -> Unit,
+    val onOpenServiceReminders: () -> Unit,
+    val onOpenSavings: () -> Unit
 )
 
 @Composable
@@ -298,6 +312,79 @@ fun MoreScreenUi(
                     onCheckedChange = { callbacks.onToggleAlert(AlertKind.MESSAGE_SENDER, it) }
                 )
             }
+        }
+
+        // Safety & security (SOS, Fall detection, Immobilisation watch, Geo-fencing)
+        Spacer(Modifier.height(RutaSpacing.sectionGap))
+        RutaSectionHeader(title = "Safety & security")
+        RutaListGroup {
+            RutaListRow(
+                headline = "SOS emergency",
+                supporting = state.sosSubtitle,
+                icon = "warning",
+                iconContainerColor = colors.errorContainer,
+                iconTint = colors.onErrorContainer,
+                trailing = {
+                    RutaTonalButton(
+                        text = "Send SOS",
+                        onClick = callbacks.onTriggerSos
+                    )
+                },
+                onClick = callbacks.onOpenSos
+            )
+            HorizontalDivider(color = colors.outlineVariant)
+            RutaSwitchRow(
+                headline = "Fall & crash detection",
+                supporting = "15 s countdown before SOS while riding",
+                icon = "shield",
+                checked = state.crashDetectionEnabled,
+                onCheckedChange = callbacks.onToggleCrashDetection
+            )
+            HorizontalDivider(color = colors.outlineVariant)
+            RutaSwitchRow(
+                headline = "Immobilisation watch",
+                supporting = "Alert if parked scooter state changes",
+                icon = "lock",
+                checked = state.theftWatchEnabled,
+                onCheckedChange = callbacks.onToggleTheftWatch
+            )
+            HorizontalDivider(color = colors.outlineVariant)
+            RutaListRow(
+                headline = "Remote immobilisation",
+                supporting = "Open official scooter app",
+                icon = "electric_moped",
+                trailing = { RutaIcon("chevron_right", tint = colors.onSurfaceVariant) },
+                onClick = callbacks.onOpenOfficialApp
+            )
+            HorizontalDivider(color = colors.outlineVariant)
+            RutaListRow(
+                headline = "Geo-fencing",
+                supporting = state.geofenceSubtitle,
+                icon = "pin_drop",
+                trailing = { RutaIcon("chevron_right", tint = colors.onSurfaceVariant) },
+                onClick = callbacks.onOpenGeofences
+            )
+        }
+
+        // Maintenance & savings
+        Spacer(Modifier.height(RutaSpacing.sectionGap))
+        RutaSectionHeader(title = "Maintenance & savings")
+        RutaListGroup {
+            RutaListRow(
+                headline = "Service reminders",
+                supporting = state.serviceSubtitle,
+                icon = "tune",
+                trailing = { RutaIcon("chevron_right", tint = colors.onSurfaceVariant) },
+                onClick = callbacks.onOpenServiceReminders
+            )
+            HorizontalDivider(color = colors.outlineVariant)
+            RutaListRow(
+                headline = "Electricity & fuel savings",
+                supporting = state.savingsSubtitle,
+                icon = "bolt",
+                trailing = { RutaIcon("chevron_right", tint = colors.onSurfaceVariant) },
+                onClick = callbacks.onOpenSavings
+            )
         }
 
         // Permissions

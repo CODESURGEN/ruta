@@ -267,6 +267,13 @@ class InsightsScreen(private val host: Host) : Screen {
             )
         }
 
+        val savingsCfg = SafetyStore.loadSavings(ctx)
+        val totalSaved = s?.rides?.sumOf { SavingsMath.compute(it.distanceKm, it.batteryUsed, savingsCfg).saved } ?: 0.0
+        val totalElec = s?.rides?.sumOf { SavingsMath.compute(it.distanceKm, it.batteryUsed, savingsCfg).electricityCost } ?: 0.0
+        val savingsText = if (s != null && s.rides.isNotEmpty()) {
+            "Saved ${SavingsMath.formatInr(totalSaved)} vs petrol (Elec ${SavingsMath.formatInr(totalElec)})"
+        } else ""
+
         uiState.value = InsightsUiState(
             selectedRangeIndex = range.ordinal,
             periodPhrase = range.phrase,
@@ -303,7 +310,8 @@ class InsightsScreen(private val host: Host) : Screen {
             sessions = sessionRows,
             showSessionsToggle = sessions.size > SESSIONS_SHOWN,
             allSessions = allSessions,
-            dataVersion = composeDataVersion
+            dataVersion = composeDataVersion,
+            savingsSummary = savingsText
         )
     }
 

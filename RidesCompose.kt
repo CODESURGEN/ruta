@@ -80,6 +80,7 @@ data class RidesUiState(
     val empty: Boolean = false,
     val canConnect: Boolean = false,
     val hasOlder: Boolean = false,
+    val selectedTagFilter: RideTag? = null,
     val dayGroups: List<RidesDayGroup> = emptyList(),
     val detail: RideDetailUiState? = null
 )
@@ -95,7 +96,8 @@ data class RideRowUi(
     val title: String,
     val timeRange: String,
     val statsLine: String,
-    val track: List<RidePoint>?
+    val track: List<RidePoint>?,
+    val tag: RideTag = RideTag.NONE
 )
 
 data class RideDetailUiState(
@@ -115,7 +117,11 @@ data class RideDetailUiState(
     val usedVal: String, val usedUnit: String?,
     val effVal: String, val effUnit: String?,
     val scrubLabel: String,
-    val scrubTimestamp: Long?
+    val scrubTimestamp: Long?,
+    val tag: RideTag = RideTag.NONE,
+    val note: String = "",
+    val costText: String = "",
+    val savedText: String = ""
 )
 
 data class RidesCallbacks(
@@ -123,6 +129,7 @@ data class RidesCallbacks(
     val onWeekDistance: () -> Unit,
     val onWeekCount: () -> Unit,
     val onWeekTop: () -> Unit,
+    val onSelectTagFilter: (RideTag?) -> Unit,
     val onOpenRide: (Ride) -> Unit,
     val onShowOlder: () -> Unit,
     val onRetry: () -> Unit,
@@ -132,7 +139,9 @@ data class RidesCallbacks(
     val onDeleteRide: () -> Unit,
     val onOpenMaps: () -> Unit,
     val onTileClick: (Int) -> Unit,
-    val onBindSpeedChart: (LineChart) -> Unit
+    val onBindSpeedChart: (LineChart) -> Unit,
+    val onSetRideTag: (RideTag) -> Unit,
+    val onEditRideNote: () -> Unit
 )
 
 @Composable
@@ -235,7 +244,37 @@ private fun RidesListUi(state: RidesUiState, cb: RidesCallbacks, colors: RutaCol
                 }
             }
             else -> {
-                state.dayGroups.forEach { group ->
+                var filterMenuOpen by remember { mutableStateOf(false) }
+                Box {
+                    RutaChip(
+                        label = state.selectedTagFilter?.label ?: "All tags",
+                        icon = "tune",
+                        containerColor = if (state.selectedTagFilter != null) colors.secondaryContainer else colors.surfaceContainerHigh,
+                        contentColor = if (state.selectedTagFilter != null) colors.onSecondaryContainer else colors.onSurface,
+                        onClick = { filterMenuOpen = true }
+                    )
+                    DropdownMenu(
+                        expanded = filterMenuOpen,
+                        onDismissRequest = { filterMenuOpen = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("All tags") },
+                            onClick = { filterMenuOpen = false; cb.onSelectTagFilter(null) }
+                        )
+                        RideTag.entries.filter { it != RideTag.NONE }.forEach { tag ->
+                            DropdownMenuItem(
+                                text = { Text(tag.label) },
+                                onClick = { filterMenuOpen = false; cb.onSelectTagFilter(tag) }
+                            )
+                        }
+                    }
+                }
+                val filteredGroups = if (state.selectedTagFilter == null) state.dayGroups
+                else state.dayGroups.mapNotNull { grp ->
+                    val matching = grp.items.filter { it.tag == state.selectedTagFilter }
+                    if (matching.isEmpty()) null else grp.copy(items = matching)
+                }
+                filteredGroups.forEach { group ->
                     RutaSectionHeader(group.title) {
                         Text(group.totalText, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                     }
@@ -472,6 +511,50 @@ private fun RideDetailUi(detail: RideDetailUiState, cb: RidesCallbacks, colors: 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(RutaSpacing.tileGap)) {
                 RutaMetricTile("battery_5_bar", "Battery used", detail.usedVal, detail.usedUnit, Modifier.weight(1f)) { cb.onTileClick(4) }
                 RutaMetricTile("bolt", "Efficiency", detail.effVal, detail.effUnit, Modifier.weight(1f)) { cb.onTileClick(5) }
+            }
+        }
+
+        // Ride Tag (Dropdown) + Note + Savings
+        var tagMenuOpen by remember { mutableStateOf(false) }
+        RutaListGroup {
+            Box {
+                RutaListRow(
+                    headline = "Ride tag",
+                    supporting = detail.tag.label,
+                    icon = "tune",
+                    trailing = { RutaIcon("expand_more", tint = colors.onSurfaceVariant) },
+                    onClick = { tagMenuOpen = true }
+                )
+                DropdownMenu(
+                    expanded = tagMenuOpen,
+                    onDismissRequest = { tagMenuOpen = false }
+                ) {
+                    RideTag.selectable.forEach { tag ->
+                        DropdownMenuItem(
+                            text = { Text(tag.label) },
+                            onClick = {
+                                tagMenuOpen = false
+                                cb.onSetRideTag(tag)
+                            }
+                        )
+                    }
+                }
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            RutaListRow(
+                headline = "Note",
+                supporting = detail.note.ifBlank { "Add a short note" },
+                icon = "info",
+                trailing = { RutaIcon("chevron_right", tint = colors.onSurfaceVariant) },
+                onClick = cb.onEditRideNote
+            )
+            if (detail.savedText.isNotBlank()) {
+                HorizontalDivider(color = colors.outlineVariant)
+                RutaListRow(
+                    headline = "Trip savings",
+                    supporting = "${detail.costText} · Saved ${detail.savedText} vs petrol",
+                    icon = "bolt"
+                )
             }
         }
 

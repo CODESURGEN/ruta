@@ -181,6 +181,12 @@ class MainActivity : androidx.activity.ComponentActivity(), Host {
         }
     }
     private var appliedConfig: Configuration? = null
+    private val crashMonitor by lazy {
+        CrashMonitor(this, speedProvider = { ride.speedKmh }, onCrashDetected = { Ui.post { onCrashDetected() } })
+    }
+    private var lastGeoCheckAt = 0L
+    private var crashJob: Job? = null
+    private var crashSheet: BottomSheet? = null
 
     // Rides and range efficiency (reloaded when the tracker saves something)
     private var lastRideCache: Ride? = null
@@ -500,6 +506,8 @@ class MainActivity : androidx.activity.ComponentActivity(), Host {
         iqube?.disconnect(showStatus = false)
         PhoneBridge.stop(iqubeOwner)
         if (::adapter.isInitialized) connection.close()
+        runCatching { crashMonitor.setActive(false) }
+        crashJob?.cancel()
         NavBridge.stop()
         handler.removeCallbacksAndMessages(null)
         ui.cancel()
@@ -2540,6 +2548,21 @@ class MainActivity : androidx.activity.ComponentActivity(), Host {
         // Ride tracking samples the link phase; feed it even while Ruta is in the background.
         RideInputs.link(current.phase)
         if (current.phase == LinkPhase.READY) RideInputs.range(scooterRangeKm())
+        val sosCfg = SafetyStore.loadSos(this)
+        crashMonitor.setActive(sosCfg.crashDetectionEnabled && ride.riding)
+        val nowMs = System.currentTimeMillis()
+        if (current.phase == LinkPhase.READY && hasLocation() && nowMs - lastGeoCheckAt >= 5_000L) {
+            lastGeoCheckAt = nowMs
+            val fix = lastKnownFix()
+            if (fix != null) {
+                val events = SafetyStore.evaluateGeofences(this, fix.first, fix.second)
+                for (ev in events) {
+                    val verb = if (ev.type == GeoEventType.ENTERED) "Entered" else "Left"
+                    showSnackbar("$verb geo-fence: ${ev.zone.name}")
+                    appendLog("Geo-fence: $verb ${ev.zone.name}")
+                }
+            }
+        }
         if (Demo.active) { Demo.update(); saveDemoCharge() }
         if (!visible) return
         render()
@@ -2562,6 +2585,84 @@ class MainActivity : androidx.activity.ComponentActivity(), Host {
         ThemePrefs.set(this, mode)
         syncThemeState()
         scheduleRender()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun lastKnownFix(): Pair<Double, Double>? {
+        if (!hasLocation()) return null
+        val lm = getSystemService(android.location.LocationManager::class.java) ?: return null
+        val gps = runCatching { lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) }.getOrNull()
+        val net = runCatching { lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) }.getOrNull()
+        val best = when {
+            gps != null && net != null -> if (gps.time >= net.time) gps else net
+            else -> gps ?: net
+        } ?: return null
+        return best.latitude to best.longitude
+    }
+
+    override val currentOdometerKm: Double? get() = odometerKm
+
+    override fun triggerSos() {
+        val fix = lastKnownFix() ?: Parking.spot(this)?.let { it.lat to it.lng }
+        val name = activeScooter?.nickname?.ifBlank { null } ?: activeScooter?.bleName
+        if (!SafetyStore.triggerSosSms(this, name, fix?.first, fix?.second)) {
+            showSnackbar("Couldn't open messaging or share app")
+        }
+    }
+
+    override fun openOfficialApp() {
+        if (!SafetyStore.openOfficialApp(this, activeScooter?.brand)) {
+            showSnackbar("Official scooter app not installed")
+        }
+    }
+
+    override fun addParkGuardZone(radiusM: Int) {
+        val fix = lastKnownFix() ?: Parking.spot(this)?.let { it.lat to it.lng }
+        if (fix == null) {
+            showSnackbar("Location unavailable — park or enable GPS first")
+            return
+        }
+        val zones = SafetyStore.loadZones(this).filterNot { it.id == "park_guard" } +
+            GeoZone(id = "park_guard", name = "Park Guard", lat = fix.first, lng = fix.second, radiusM = radiusM, enabled = true, alertOnEnter = false, alertOnExit = true)
+        SafetyStore.saveZones(this, zones)
+        showSnackbar("Park Guard geo-fence active ($radiusM m)")
+    }
+
+    private fun onCrashDetected() {
+        if (crashSheet?.isShowing == true) return
+        var seconds = 15
+        val countdownText = textView("Sending SOS in $seconds s", Typography.headlineSmall, Theme.error)
+        val cancelBtn = actionButton("I'm OK", ButtonVariant.FILLED) {
+            crashJob?.cancel()
+            crashSheet?.dismiss()
+            crashSheet = null
+        }
+        val sendNowBtn = actionButton("Send SOS now", ButtonVariant.DESTRUCTIVE) {
+            crashJob?.cancel()
+            crashSheet?.dismiss()
+            crashSheet = null
+            triggerSos()
+        }
+        val content = column().apply {
+            addView(textView("Possible fall or sudden impact detected.", Typography.bodyLarge, Theme.onSurface), params())
+            addView(countdownText, params(Spacing.M))
+            addView(cancelBtn, params(Spacing.L))
+            addView(sendNowBtn, params(Spacing.S))
+        }
+        crashSheet = showSheet(content, "Crash alert")?.apply {
+            onDismiss = { crashJob?.cancel(); if (crashSheet === this) crashSheet = null }
+        }
+        crashJob?.cancel()
+        crashJob = ui.launch {
+            while (seconds > 0) {
+                delay(1_000L)
+                seconds--
+                countdownText.text = "Sending SOS in $seconds s"
+            }
+            crashSheet?.dismiss()
+            crashSheet = null
+            triggerSos()
+        }
     }
 
     private fun syncThemeState() {

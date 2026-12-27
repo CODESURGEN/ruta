@@ -77,7 +77,8 @@ data class InsightsUiState(
     val sessions: List<ChargeSessionRowUi> = emptyList(),
     val showSessionsToggle: Boolean = false,
     val allSessions: Boolean = false,
-    val dataVersion: Int = 0
+    val dataVersion: Int = 0,
+    val savingsSummary: String = ""
 )
 
 class InsightsCallbacks(
@@ -209,6 +210,17 @@ fun InsightsScreenUi(
         }
 
         Spacer(Modifier.height(RutaSpacing.cardGap))
+
+        if (state.savingsSummary.isNotBlank()) {
+            RutaListGroup {
+                RutaListRow(
+                    headline = "Estimated fuel savings",
+                    supporting = state.savingsSummary,
+                    icon = "bolt"
+                )
+            }
+            Spacer(Modifier.height(RutaSpacing.cardGap))
+        }
 
         // 1. Battery hero
         InsightsChartCard(
