@@ -491,14 +491,35 @@ class MoreScreen(private val host: Host) : Screen {
 
     private fun openSosSheet() {
         val cur = SafetyStore.loadSos(ctx)
-        val contactsField = textField(cur.contacts.joinToString(", "), "Contacts (comma-separated, max 3)").apply {
-            inputType = InputType.TYPE_CLASS_PHONE
+        fun contactSlot(label: String, initial: String): Pair<LinearLayout, EditText> {
+            val field = textField(initial, "Phone number").apply {
+                inputType = InputType.TYPE_CLASS_PHONE
+            }
+            val pick = ctx.tonalButton("Pick") {
+                host.pickPhoneContact { number -> field.setText(number) }
+            }
+            val row = ctx.row().apply {
+                addView(field, LinearLayout.LayoutParams(0, WRAP, 1f))
+                addView(pick, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dp(Spacing.S) })
+            }
+            val block = ctx.column().apply {
+                addView(ctx.textView(label, Typography.labelLarge, Theme.onSurfaceVariant), ctx.params())
+                addView(row, ctx.params(Spacing.XS))
+            }
+            return block to field
         }
+
+        val (primaryBlock, primaryField) = contactSlot("Primary contact", cur.contacts.getOrElse(0) { "" })
+        val (secondaryBlock, secondaryField) = contactSlot("Secondary contact", cur.contacts.getOrElse(1) { "" })
+        val (tertiaryBlock, tertiaryField) = contactSlot("Tertiary contact", cur.contacts.getOrElse(2) { "" })
+
         val msgField = textField(cur.message, "SOS message").apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
         fun save() {
-            val list = contactsField.text.toString().split(',').map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+            val list = listOf(primaryField, secondaryField, tertiaryField)
+                .map { it.text.toString().trim() }
+                .filter { it.isNotEmpty() }
             val msg = msgField.text.toString().trim().ifEmpty { "SOS: I need help with my scooter ride." }
             SafetyStore.saveSos(ctx, cur.copy(contacts = list, message = msg))
             dismissSheet()
@@ -506,8 +527,11 @@ class MoreScreen(private val host: Host) : Screen {
             host.showSnackbar("SOS settings saved")
         }
         val content = ctx.column().apply {
-            addView(contactsField, ctx.params())
-            addView(msgField, ctx.params(Spacing.M))
+            addView(primaryBlock, ctx.params())
+            addView(secondaryBlock, ctx.params(Spacing.M))
+            addView(tertiaryBlock, ctx.params(Spacing.M))
+            addView(ctx.textView("SOS message", Typography.labelLarge, Theme.onSurfaceVariant), ctx.params(Spacing.M))
+            addView(msgField, ctx.params(Spacing.XS))
             if (cur.contacts.isNotEmpty()) {
                 addView(ctx.tonalButton("Dial primary contact", "call") {
                     dismissSheet()
@@ -623,20 +647,24 @@ class MoreScreen(private val host: Host) : Screen {
         present(content, "Service reminders")
     }
 
-    private fun openSavingsSheet() {
+    fun openSavingsSheet() {
         val cur = SafetyStore.loadSavings(ctx)
-        val elecField = textField(Fmt.decimal(cur.electricityRatePerKwh, 1), "Electricity rate (₹/kWh)").apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+        fun labeledNumber(label: String, initial: String, hintText: String): Pair<LinearLayout, EditText> {
+            val field = textField(initial, hintText).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            }
+            val block = ctx.column().apply {
+                addView(ctx.textView(label, Typography.labelLarge, Theme.onSurfaceVariant), ctx.params())
+                addView(field, ctx.params(Spacing.XS))
+            }
+            return block to field
         }
-        val capField = textField(Fmt.decimal(cur.batteryCapacityKwh, 2), "Battery capacity (kWh)").apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        }
-        val petrolField = textField(Fmt.decimal(cur.petrolPricePerLitre, 1), "Petrol price (₹/L)").apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        }
-        val kmplField = textField(Fmt.decimal(cur.petrolKmPerLitre, 1), "Petrol baseline (km/L)").apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
-        }
+
+        val (elecBlock, elecField) = labeledNumber("Electricity rate (₹/kWh)", Fmt.decimal(cur.electricityRatePerKwh, 1), "e.g. 8.0")
+        val (capBlock, capField) = labeledNumber("Battery capacity (kWh)", Fmt.decimal(cur.batteryCapacityKwh, 2), "e.g. 3.94")
+        val (petrolBlock, petrolField) = labeledNumber("Petrol price (₹/L)", Fmt.decimal(cur.petrolPricePerLitre, 1), "e.g. 102.0")
+        val (kmplBlock, kmplField) = labeledNumber("Petrol mileage (km/L)", Fmt.decimal(cur.petrolKmPerLitre, 1), "e.g. 45.0")
+
         fun save() {
             val next = SavingsConfig(
                 electricityRatePerKwh = elecField.text.toString().toDoubleOrNull() ?: cur.electricityRatePerKwh,
@@ -650,10 +678,10 @@ class MoreScreen(private val host: Host) : Screen {
             host.showSnackbar("Savings settings saved")
         }
         val content = ctx.column().apply {
-            addView(elecField, ctx.params())
-            addView(capField, ctx.params(Spacing.S))
-            addView(petrolField, ctx.params(Spacing.S))
-            addView(kmplField, ctx.params(Spacing.S))
+            addView(elecBlock, ctx.params())
+            addView(capBlock, ctx.params(Spacing.M))
+            addView(petrolBlock, ctx.params(Spacing.M))
+            addView(kmplBlock, ctx.params(Spacing.M))
             addView(buttons(
                 ctx.actionButton("Cancel", ButtonVariant.TEXT) { dismissSheet() },
                 ctx.filledButton("Save") { save() }

@@ -41,6 +41,13 @@ data class ChargeSessionRowUi(
     val contentDesc: String
 )
 
+data class RideSavingsRowUi(
+    val rideId: Long,
+    val title: String,
+    val subtitle: String,
+    val savedText: String
+)
+
 data class InsightsUiState(
     val selectedRangeIndex: Int = 1,
     val periodPhrase: String = "this week",
@@ -78,7 +85,8 @@ data class InsightsUiState(
     val showSessionsToggle: Boolean = false,
     val allSessions: Boolean = false,
     val dataVersion: Int = 0,
-    val savingsSummary: String = ""
+    val savingsSummary: String = "",
+    val rideSavings: List<RideSavingsRowUi> = emptyList()
 )
 
 class InsightsCallbacks(
@@ -95,7 +103,9 @@ class InsightsCallbacks(
     val onExplainHealth: () -> Unit,
     val onExplainBalance: () -> Unit,
     val onExplainSession: (ChargeSession, Boolean) -> Unit,
-    val onToggleAllSessions: () -> Unit
+    val onToggleAllSessions: () -> Unit,
+    val onOpenSavingsSettings: () -> Unit,
+    val onOpenRide: (Long) -> Unit
 )
 
 @Composable
@@ -216,7 +226,14 @@ fun InsightsScreenUi(
                 RutaListRow(
                     headline = "Estimated fuel savings",
                     supporting = state.savingsSummary,
-                    icon = "bolt"
+                    icon = "bolt",
+                    trailing = {
+                        RutaTonalButton(
+                            text = "Rates",
+                            onClick = callbacks.onOpenSavingsSettings
+                        )
+                    },
+                    onClick = callbacks.onOpenSavingsSettings
                 )
             }
             Spacer(Modifier.height(RutaSpacing.cardGap))
@@ -378,6 +395,31 @@ fun InsightsScreenUi(
                     text = if (state.allSessions) "Show less" else "Show all",
                     onClick = callbacks.onToggleAllSessions
                 )
+            }
+        }
+
+        if (state.rideSavings.isNotEmpty()) {
+            Spacer(Modifier.height(RutaSpacing.sectionGap))
+            RutaSectionHeader(title = "Ride savings") {
+                RutaTextButton("Rates", onClick = callbacks.onOpenSavingsSettings)
+            }
+            RutaListGroup {
+                state.rideSavings.forEachIndexed { idx, row ->
+                    if (idx > 0) HorizontalDivider(color = colors.outlineVariant)
+                    RutaListRow(
+                        headline = row.title,
+                        supporting = row.subtitle,
+                        icon = "route",
+                        trailing = {
+                            Text(
+                                text = row.savedText,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = colors.primary
+                            )
+                        },
+                        onClick = { callbacks.onOpenRide(row.rideId) }
+                    )
+                }
             }
         }
     }

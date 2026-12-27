@@ -438,4 +438,10 @@ interface Host {
 
     /** Live odometer (km) when reported by the active scooter, or null. */
     val currentOdometerKm: Double? get() = null
+
+    /** Opens the system phone-contact picker and returns the selected phone number. */
+    fun pickPhoneContact(onPicked: (String) -> Unit) {}
+
+    /** Opens Electricity & fuel savings configuration. */
+    fun openSavingsSettings() {}
 }

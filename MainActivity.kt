@@ -104,6 +104,7 @@ private const val REQUEST_NOTIFICATIONS = 46
 private const val REQUEST_EXPORT = 71
 private const val REQUEST_EXPORT_SCOOTERS = 72
 private const val REQUEST_IMPORT_SCOOTERS = 73
+private const val REQUEST_PICK_CONTACT = 74
 
 private val LOCATION = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 private val PHONE_INFO = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS)
@@ -2045,7 +2046,41 @@ class MainActivity : androidx.activity.ComponentActivity(), Host {
                     }
                 }
             }
+            REQUEST_PICK_CONTACT -> {
+                val cb = contactPickerCallback
+                contactPickerCallback = null
+                if (cb != null) {
+                    val number = runCatching {
+                        contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                            null, null, null
+                        )?.use { c -> if (c.moveToFirst()) c.getString(0)?.trim() else null }
+                    }.getOrNull()
+                    if (!number.isNullOrBlank()) cb(number)
+                    else showSnackbar("Selected contact has no phone number")
+                }
+            }
         }
+    }
+
+    private var contactPickerCallback: ((String) -> Unit)? = null
+
+    @Suppress("DEPRECATION")
+    override fun pickPhoneContact(onPicked: (String) -> Unit) {
+        contactPickerCallback = onPicked
+        val intent = Intent(Intent.ACTION_PICK, android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+        try {
+            startActivityForResult(intent, REQUEST_PICK_CONTACT)
+        } catch (_: ActivityNotFoundException) {
+            contactPickerCallback = null
+            showSnackbar("No contacts app found")
+        }
+    }
+
+    override fun openSavingsSettings() {
+        selectTab(Destination.MORE)
+        Ui.post { (screens[Destination.MORE.ordinal] as? MoreScreen)?.openSavingsSheet() }
     }
 
     // ================================================================ demo mode (F-DEMO)

@@ -221,7 +221,9 @@ class InsightsScreen(private val host: Host) : Screen {
             allSessions = !allSessions
             renderSessions()
             syncComposeState()
-        }
+        },
+        onOpenSavingsSettings = { host.openSavingsSettings() },
+        onOpenRide = { rideId -> host.openRide(rideId) }
     )
 
     private fun syncComposeState() {
@@ -273,6 +275,15 @@ class InsightsScreen(private val host: Host) : Screen {
         val savingsText = if (s != null && s.rides.isNotEmpty()) {
             "Saved ${SavingsMath.formatInr(totalSaved)} vs petrol (Elec ${SavingsMath.formatInr(totalElec)})"
         } else ""
+        val rideSavingsRows = s?.rides?.take(10)?.map { ride ->
+            val econ = SavingsMath.compute(ride.distanceKm, ride.batteryUsed, savingsCfg)
+            RideSavingsRowUi(
+                rideId = ride.id,
+                title = RideTitle.of(ride),
+                subtitle = "${Amounts.distance(ride.distanceM).text} · Elec ${SavingsMath.formatInr(econ.electricityCost)}",
+                savedText = "+${SavingsMath.formatInr(econ.saved)}"
+            )
+        } ?: emptyList()
 
         uiState.value = InsightsUiState(
             selectedRangeIndex = range.ordinal,
@@ -311,7 +322,8 @@ class InsightsScreen(private val host: Host) : Screen {
             showSessionsToggle = sessions.size > SESSIONS_SHOWN,
             allSessions = allSessions,
             dataVersion = composeDataVersion,
-            savingsSummary = savingsText
+            savingsSummary = savingsText,
+            rideSavings = rideSavingsRows
         )
     }
 
