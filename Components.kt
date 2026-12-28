@@ -3,6 +3,12 @@ package dev.codesurgen.ruta
 import android.animation.ValueAnimator
 import android.app.Dialog
 import android.content.Context
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.setViewTreeLifecycleOwner
+import androidx.lifecycle.setViewTreeViewModelStoreOwner
+import androidx.savedstate.SavedStateRegistryOwner
+import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
@@ -3093,6 +3099,9 @@ class BottomSheet(private val context: Context, private val contentPaddingDp: In
     val isShowing: Boolean get() = dialog.isShowing && !dismissing
 
     init {
+        (context as? LifecycleOwner)?.let { root.setViewTreeLifecycleOwner(it) }
+        (context as? SavedStateRegistryOwner)?.let { root.setViewTreeSavedStateRegistryOwner(it) }
+        (context as? ViewModelStoreOwner)?.let { root.setViewTreeViewModelStoreOwner(it) }
         scrim.setBackgroundColor(alpha(Theme.scrim, 0.32f))
         scrim.alpha = 0f
         scrim.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
