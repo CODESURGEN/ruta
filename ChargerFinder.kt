@@ -24,6 +24,8 @@ data class ChargerStation(
     val address: String? = null,
     val isFast: Boolean = false,
     val powerKw: Double? = null,
+    val availableSlots: Int? = null,
+    val totalSlots: Int? = null,
     val connectorSummary: String? = null
 )
 
@@ -158,6 +160,8 @@ object DemoChargers {
             address = "100 Feet Rd, Indiranagar",
             isFast = true,
             powerKw = 3.3,
+            availableSlots = 2,
+            totalSlots = 4,
             connectorSummary = "Vida Fast DC"
         ),
         ChargerStation(
@@ -169,6 +173,8 @@ object DemoChargers {
             address = "Church St, MG Road",
             isFast = true,
             powerKw = 3.0,
+            availableSlots = 3,
+            totalSlots = 4,
             connectorSummary = "Ather Grid Fast"
         ),
         ChargerStation(
@@ -179,7 +185,9 @@ object DemoChargers {
             lng = lng + 0.005,
             address = "Cambridge Rd, Ulsoor",
             isFast = false,
-            powerKw = 3.3,
+            powerKw = 1.5,
+            availableSlots = 1,
+            totalSlots = 2,
             connectorSummary = "Type-2 / 16A"
         ),
         ChargerStation(
@@ -191,6 +199,8 @@ object DemoChargers {
             address = "80 Feet Rd, Koramangala",
             isFast = true,
             powerKw = 3.0,
+            availableSlots = 2,
+            totalSlots = 2,
             connectorSummary = "Ather Grid Fast"
         ),
         ChargerStation(
@@ -200,9 +210,11 @@ object DemoChargers {
             lat = lat + 0.028,
             lng = lng + 0.036,
             address = "ITPL Main Rd",
-            isFast = true,
-            powerKw = 3.3,
-            connectorSummary = "Vida Fast DC"
+            isFast = false,
+            powerKw = 1.8,
+            availableSlots = 3,
+            totalSlots = 6,
+            connectorSummary = "Standard AC"
         ),
         ChargerStation(
             id = "demo-comm-2",
@@ -213,6 +225,8 @@ object DemoChargers {
             address = "Inner Ring Rd, Domlur",
             isFast = true,
             powerKw = 7.4,
+            availableSlots = 4,
+            totalSlots = 6,
             connectorSummary = "Type-2 Fast"
         )
     )

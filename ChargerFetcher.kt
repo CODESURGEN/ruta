@@ -124,15 +124,32 @@ object ChargerFetcher {
                     append(k).append('=').append(tags.optString(k)).append(' ')
                 }
             }
-            val powerKw = listOf("maxpower", "charging_station:output", "output", "socket:type2:output", "socket:ccs:output")
-                .firstNotNullOfOrNull { key -> ChargerPlanner.parsePowerKw(tags.optString(key)) }
+            val powerKw = listOf(
+                "maxpower",
+                "charging_station:output",
+                "output",
+                "power",
+                "socket:type2:output",
+                "socket:ccs:output",
+                "socket:chademo:output",
+                "socket:schuko:output"
+            ).firstNotNullOfOrNull { key -> ChargerPlanner.parsePowerKw(tags.optString(key)) }
             val isFast = ChargerPlanner.isFastCharger(displayName, tagValues, powerKw)
+
+            val totalSlots = listOf("capacity", "capacity:charging", "charging_station:capacity")
+                .firstNotNullOfOrNull { key -> tags.optString(key).trim().toIntOrNull()?.takeIf { it > 0 } }
+            val availableSlots = listOf("available", "available_slots", "charging_station:available")
+                .firstNotNullOfOrNull { key -> tags.optString(key).trim().toIntOrNull()?.takeIf { it >= 0 } }
 
             val connectorSummary = buildList {
                 if (powerKw != null) add("${Fmt.decimal(powerKw)} kW")
                 else if (isFast) add("Fast DC")
-                val cap = tags.optString("capacity").trim().toIntOrNull()
-                if (cap != null && cap > 0) add("$cap bays")
+                else add("Standard AC")
+                if (availableSlots != null && totalSlots != null) {
+                    add("$availableSlots/$totalSlots slots")
+                } else if (totalSlots != null) {
+                    add("$totalSlots slots")
+                }
             }.joinToString(" · ").ifEmpty { null }
 
             result += ChargerStation(
@@ -144,6 +161,8 @@ object ChargerFetcher {
                 address = address,
                 isFast = isFast,
                 powerKw = powerKw,
+                availableSlots = availableSlots,
+                totalSlots = totalSlots,
                 connectorSummary = connectorSummary
             )
         }

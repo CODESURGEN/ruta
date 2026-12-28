@@ -1,5 +1,6 @@
 package dev.codesurgen.ruta
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,10 +14,12 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -143,6 +146,13 @@ fun ChargerSheetUi(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        Text(
+                            "${formatPower(fast.station)} · ${formatSlots(fast.station)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onPrimaryContainer.copy(alpha = 0.85f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Text(
                         fast.station.network.label,
@@ -242,69 +252,84 @@ fun ChargerSheetUi(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 280.dp)
+                    .heightIn(max = 300.dp)
                     .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(0.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                state.estimates.take(12).forEachIndexed { index, item ->
-                    if (index > 0) {
-                        HorizontalDivider(color = colors.outlineVariant)
+                state.estimates.take(12).forEach { item ->
+                    val fast = item.station.isFast
+                    val rowBg = if (fast) {
+                        colors.primaryContainer.copy(alpha = 0.24f)
+                    } else {
+                        colors.surfaceContainerHigh.copy(alpha = 0.55f)
                     }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 64.dp)
-                            .padding(vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    val rowBorder = if (fast) {
+                        colors.primary
+                    } else {
+                        colors.outlineVariant
+                    }
+                    val titleColor = if (fast) colors.onSurface else colors.onSurfaceVariant
+                    val accentColor = if (fast) colors.primary else colors.onSurfaceVariant
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = rowBg,
+                        border = BorderStroke(1.dp, rowBorder)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    item.station.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = colors.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (item.station.isFast) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 68.dp)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RutaIcon(
+                                name = if (fast) "bolt" else "ev_station",
+                                filled = fast,
+                                tint = accentColor
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        item.station.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = titleColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        "FAST",
+                                        if (fast) "FAST" else "NORMAL",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = colors.primary
+                                        color = accentColor
                                     )
                                 }
-                            }
-                            val meta = listOfNotNull(
-                                item.station.network.label,
-                                item.station.connectorSummary,
-                                item.station.address
-                            ).joinToString(" · ")
-                            if (meta.isNotBlank()) {
                                 Text(
-                                    meta,
+                                    "${item.station.network.label} · ${formatPower(item.station)} · ${formatSlots(item.station)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
+                                    color = if (fast) colors.onSurface else colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    "${formatDistanceKm(item.distanceKm)} · ${item.etaMinutes} min · ${formatBatterySummary(item)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (!item.reachable) colors.error else accentColor,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                "${formatDistanceKm(item.distanceKm)} · ${item.etaMinutes} min · ${formatBatterySummary(item)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (item.reachable) colors.primary else colors.error,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            Spacer(Modifier.width(8.dp))
+                            RutaTonalButton(
+                                text = "Go",
+                                icon = "navigation",
+                                onClick = { onNavigateTo(item.station) }
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
-                        RutaTonalButton(
-                            text = "Go",
-                            icon = "navigation",
-                            onClick = { onNavigateTo(item.station) }
-                        )
                     }
                 }
             }
@@ -342,6 +367,20 @@ private fun ChargerMetric(
         Text(label, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = 0.8f))
         Text(value, style = MaterialTheme.typography.titleSmall, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
+}
+
+private fun formatPower(station: ChargerStation): String = when {
+    station.powerKw != null -> "${Fmt.decimal(station.powerKw)} kW"
+    station.isFast -> "Fast DC"
+    else -> "Standard AC"
+}
+
+private fun formatSlots(station: ChargerStation): String = when {
+    station.availableSlots != null && station.totalSlots != null ->
+        "${station.availableSlots}/${station.totalSlots} slots free"
+    station.availableSlots != null -> "${station.availableSlots} slots free"
+    station.totalSlots != null -> "${station.totalSlots} slots"
+    else -> "Slots N/A"
 }
 
 private fun formatDistanceKm(km: Double): String =
