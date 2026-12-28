@@ -447,7 +447,8 @@ class HomeScreen(private val host: Host) : Screen {
         onExplainSpeedLimit = { explainSpeedLimit() },
         onMediaAction = { index -> onMedia(index) },
         onOpenLastRide = { host.lastRide?.let { host.openRide(it.id) } },
-        onConnect = { onFab() }
+        onConnect = { onFab() },
+        onOpenChargers = { openChargersSheet() }
     )
 
     private fun syncComposeState(now: Long, link: LinkStatus, battery: BatterySnapshot, ride: RideState) {
@@ -1453,6 +1454,163 @@ class HomeScreen(private val host: Host) : Screen {
     private fun average(a: Double?, b: Double?): Double? = when {
         a != null && b != null -> (a + b) / 2
         else -> a ?: b
+    }
+
+    // ------------------------------------------------------------------ nearby chargers
+
+    private fun openChargersSheet() {
+        composeView.haptic(HapticFeedbackConstants.CLOCK_TICK)
+        sheet?.dismiss()
+
+        val demo = host.demoActive
+        val loc = chargerUserLocation()
+        val hasLoc = loc != null
+        val lat = loc?.first ?: DemoChargers.DEFAULT_LAT
+        val lng = loc?.second ?: DemoChargers.DEFAULT_LNG
+        val currentSoc = totalCharge(host.battery)
+        val kmPerPercent = efficiency?.kmPerPercent ?: host.range?.kmPerPercent ?: RangeModel.DEFAULT_KM_PER_PERCENT
+        val speedKmh = host.ride.speedKmh
+
+        var allStations: List<ChargerStation> = if (demo) DemoChargers.around(lat, lng) else emptyList()
+        val sheetState = androidx.compose.runtime.mutableStateOf(
+            ChargerSheetUiState(
+                filter = ChargerFilter.ALL,
+                loading = !demo && hasLoc,
+                hasLocation = hasLoc,
+                demoMode = demo,
+                currentSoc = currentSoc
+            )
+        )
+
+        fun applyFilter(filter: ChargerFilter, stations: List<ChargerStation>, error: String? = null, loading: Boolean = false) {
+            val ranked = ChargerPlanner.rank(stations, filter, lat, lng, currentSoc, kmPerPercent, speedKmh)
+            sheetState.value = ChargerSheetUiState(
+                filter = filter,
+                loading = loading,
+                hasLocation = hasLoc,
+                demoMode = demo,
+                currentSoc = currentSoc,
+                errorMessage = error,
+                estimates = ranked,
+                nearestFast = ChargerPlanner.nearestFast(ranked)
+            )
+        }
+
+        if (demo) {
+            applyFilter(ChargerFilter.ALL, allStations)
+        }
+
+        var fetchJob: Job? = null
+        fun loadChargers(forceRefresh: Boolean) {
+            if (demo || !hasLoc) return
+            fetchJob?.cancel()
+            applyFilter(sheetState.value.filter, allStations, error = null, loading = true)
+            fetchJob = scope.launch {
+                val res = ChargerFetcher.fetchNearby(lat, lng, forceRefresh = forceRefresh)
+                res.onSuccess { stations ->
+                    allStations = stations
+                    applyFilter(sheetState.value.filter, stations, error = null, loading = false)
+                }.onFailure { err ->
+                    applyFilter(
+                        sheetState.value.filter,
+                        allStations,
+                        error = err.message ?: "Check internet connection and try again.",
+                        loading = false
+                    )
+                }
+            }
+        }
+
+        if (!demo && hasLoc) {
+            loadChargers(forceRefresh = false)
+        }
+
+        val sheetCompose = androidx.compose.ui.platform.ComposeView(ctx).apply {
+            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                RutaTheme(
+                    connected = RutaThemeState.connected,
+                    brand = RutaThemeState.brand,
+                    themeMode = RutaThemeState.mode
+                ) {
+                    ChargerSheetUi(
+                        state = sheetState.value,
+                        onSelectFilter = { filter ->
+                            applyFilter(filter, allStations, error = sheetState.value.errorMessage, loading = sheetState.value.loading)
+                        },
+                        onNavigateTo = { station ->
+                            sheet?.dismiss()
+                            navigateToCharger(station)
+                        },
+                        onSearchInMaps = {
+                            sheet?.dismiss()
+                            searchChargersInMaps(lat, lng, sheetState.value.filter)
+                        },
+                        onRefresh = { loadChargers(forceRefresh = true) },
+                        onAllowLocation = {
+                            sheet?.dismiss()
+                            host.requestPermission(AppPermission.LOCATION)
+                        }
+                    )
+                }
+            }
+        }
+
+        sheet = host.showSheet(sheetCompose, "Nearby chargers")?.also { s ->
+            s.onDismiss = {
+                fetchJob?.cancel()
+                if (sheet === s) sheet = null
+            }
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun chargerUserLocation(): Pair<Double, Double>? {
+        val parked = Parking.spot(ctx)
+        if (host.permission(AppPermission.LOCATION) == PermissionState.GRANTED ||
+            host.permission(AppPermission.LOCATION) == PermissionState.PARTIAL
+        ) {
+            val lm = ctx.getSystemService(android.location.LocationManager::class.java)
+            if (lm != null) {
+                val gps = runCatching { lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) }.getOrNull()
+                val net = runCatching { lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) }.getOrNull()
+                val best = when {
+                    gps != null && net != null -> if (gps.time >= net.time) gps else net
+                    else -> gps ?: net
+                }
+                if (best != null) return best.latitude to best.longitude
+            }
+        }
+        return parked?.let { it.lat to it.lng }
+    }
+
+    private fun navigateToCharger(station: ChargerStation) {
+        composeView.haptic(HapticFeedbackConstants.CONFIRM)
+        val navIntent = Intent(Intent.ACTION_VIEW, ChargerFetcher.mapsNavigationUri(station.lat, station.lng))
+        try {
+            host.activity.startActivity(Intent(navIntent).setPackage(MAPS_PACKAGE))
+        } catch (_: ActivityNotFoundException) {
+            val webIntent = Intent(Intent.ACTION_VIEW, ChargerFetcher.mapsWebDirectionsUri(station.lat, station.lng))
+            try {
+                host.activity.startActivity(webIntent)
+            } catch (_: ActivityNotFoundException) {
+                host.showSnackbar("Google Maps isn't installed")
+            }
+        }
+    }
+
+    private fun searchChargersInMaps(lat: Double, lng: Double, filter: ChargerFilter) {
+        composeView.haptic(HapticFeedbackConstants.CONFIRM)
+        val intent = Intent(Intent.ACTION_VIEW, ChargerFetcher.mapsSearchUri(lat, lng, filter))
+        try {
+            host.activity.startActivity(Intent(intent).setPackage(MAPS_PACKAGE))
+        } catch (_: ActivityNotFoundException) {
+            try {
+                host.activity.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                host.showSnackbar("Google Maps isn't installed")
+            }
+        }
     }
 
     private companion object {

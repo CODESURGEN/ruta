@@ -155,7 +155,8 @@ data class HomeCallbacks(
     val onExplainSpeedLimit: () -> Unit,
     val onMediaAction: (Int) -> Unit,
     val onOpenLastRide: () -> Unit,
-    val onConnect: () -> Unit
+    val onConnect: () -> Unit,
+    val onOpenChargers: () -> Unit
 )
 
 @Composable
@@ -319,6 +320,17 @@ fun HomeScreenUi(state: HomeUiState, cb: HomeCallbacks) {
                     )
                 }
             }
+        }
+
+        // Minimalistic nearby chargers button
+        RutaListGroup {
+            RutaListRow(
+                headline = "Nearby chargers",
+                supporting = "Vida, Ather & community",
+                icon = "ev_station",
+                trailing = { RutaIcon("chevron_right", tint = colors.onSurfaceVariant) },
+                onClick = cb.onOpenChargers
+            )
         }
 
         // Live ride / charging card
