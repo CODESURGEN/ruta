@@ -187,7 +187,7 @@ fun RutaCard(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed && onClick != null) 0.97f else 1f,
+        targetValue = if (pressed && onClick != null) 0.985f else 1f,
         animationSpec = if (Motion.enabled()) spring(stiffness = Motion.STIFFNESS_FAST, dampingRatio = Motion.DAMPING_FAST) else snap(),
         label = "cardScale"
     )
@@ -227,27 +227,19 @@ fun RutaMetricTile(
     val spoken = if (unit.isNullOrBlank()) "$label $value" else "$label $value $unit"
     RutaCard(
         modifier = modifier
-            .defaultMinSize(minHeight = 92.dp)
+            .defaultMinSize(minHeight = 96.dp)
             .semantics(mergeDescendants = true) { contentDescription = "$spoken. Double-tap for details" },
         radius = RutaRadius.tile,
-        contentPadding = PaddingValues(RutaSpacing.l),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         onClick = onClick
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(if (dimmed) colors.surfaceContainerHighest else colors.primary.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                RutaIcon(
-                    icon,
-                    size = 16.dp,
-                    tint = if (dimmed) colors.onSurfaceVariant else colors.primary
-                )
-            }
-            Spacer(Modifier.width(8.dp))
+            RutaIcon(
+                icon,
+                size = 16.dp,
+                tint = if (dimmed) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurfaceVariant
+            )
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
@@ -256,7 +248,7 @@ fun RutaMetricTile(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = value,
@@ -436,8 +428,8 @@ fun RutaSectionHeader(title: String, modifier: Modifier = Modifier, trailing: (@
     ) {
         Text(
             text = title,
-            style = MaterialTheme.typography.titleSmall,
-            color = colors.primary,
+            style = MaterialTheme.typography.labelLarge,
+            color = colors.onSurfaceVariant,
             modifier = Modifier.weight(1f)
         )
         if (trailing != null) trailing()
@@ -465,8 +457,8 @@ fun RutaListRow(
     supportingColor: Color = LocalRutaColors.current.onSurfaceVariant,
     icon: String? = null,
     iconFilled: Boolean = false,
-    iconTint: Color = LocalRutaColors.current.onSecondaryContainer,
-    iconContainerColor: Color = LocalRutaColors.current.secondaryContainer,
+    iconTint: Color = LocalRutaColors.current.onSurfaceVariant,
+    iconContainerColor: Color = LocalRutaColors.current.surfaceContainerHigh,
     leadingContent: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     headlineColor: Color = LocalRutaColors.current.onSurface,
@@ -487,12 +479,12 @@ fun RutaListRow(
             Spacer(Modifier.width(RutaSpacing.l))
         } else if (icon != null) {
             Box(
-                modifier = Modifier.size(40.dp).clip(CircleShape).background(iconContainerColor),
+                modifier = Modifier.size(38.dp).clip(RoundedCornerShape(11.dp)).background(iconContainerColor),
                 contentAlignment = Alignment.Center
             ) {
                 RutaIcon(icon, filled = iconFilled, size = 20.dp, tint = iconTint)
             }
-            Spacer(Modifier.width(RutaSpacing.l))
+            Spacer(Modifier.width(RutaSpacing.m))
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -555,7 +547,9 @@ fun RutaSwitchRow(
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = colors.onPrimary,
                     checkedTrackColor = colors.primary,
-                    uncheckedTrackColor = colors.surfaceContainerHighest
+                    uncheckedThumbColor = colors.onSurfaceVariant,
+                    uncheckedTrackColor = colors.surfaceContainerHighest,
+                    uncheckedBorderColor = colors.outline
                 )
             )
         }
@@ -572,13 +566,16 @@ fun RutaSegmentedControl(
 ) {
     val colors = LocalRutaColors.current
     val view = LocalView.current
+    val trackShape = RoundedCornerShape(12.dp)
+    val thumbShape = RoundedCornerShape(9.dp)
+    val thumbColor = if (colors.isDark) colors.surfaceContainerHighest else colors.surfaceContainerLowest
     Row(
         modifier = modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = RutaSpacing.minTouchTarget)
-            .clip(RoundedCornerShape(50))
+            .clip(trackShape)
             .background(colors.surfaceContainerHigh)
-            .border(1.dp, colors.outlineVariant, RoundedCornerShape(50))
+            .border(1.dp, colors.outlineVariant, trackShape)
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -588,19 +585,20 @@ fun RutaSegmentedControl(
                 modifier = Modifier
                     .weight(1f)
                     .height(40.dp)
-                    .clip(RoundedCornerShape(50))
+                    .clip(thumbShape)
                     .clickable(enabled = enabled) {
                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                         onSelect(index)
                     },
-                shape = RoundedCornerShape(50),
-                color = if (selected) colors.secondaryContainer else Color.Transparent
+                shape = thumbShape,
+                color = if (selected) thumbColor else Color.Transparent,
+                border = if (selected) BorderStroke(1.dp, colors.outlineVariant) else null
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Text(
                         text = label,
                         style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) colors.onSecondaryContainer else colors.onSurfaceVariant,
+                        color = if (selected) colors.onSurface else colors.onSurfaceVariant,
                         maxLines = 1
                     )
                 }

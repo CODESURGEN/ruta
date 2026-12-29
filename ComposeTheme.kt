@@ -85,14 +85,14 @@ object RutaSpacing {
 }
 
 object RutaRadius {
-    val hero = 32.dp
-    val card = 24.dp
-    val tile = 20.dp
+    val hero = 24.dp
+    val card = 20.dp
+    val tile = 16.dp
     val chip = 10.dp
-    val sheet = 28.dp
-    val navBar = 28.dp
-    val thumbnail = 16.dp
-    val listOuter = 20.dp
+    val sheet = 24.dp
+    val navBar = 20.dp
+    val thumbnail = 14.dp
+    val listOuter = 18.dp
     val listInner = 4.dp
 }
 
@@ -353,32 +353,13 @@ private fun paletteToColors(brandId: String, p: RutaPalette) = RutaColors(
 )
 
 /**
- * Merges Android 12+ dynamic neutral roles when available while keeping the connected brand's
- * accent roles (or Ruta lime fallback when disconnected).
+ * Returns the coherent cockpit palette for the active brand (or the graphite/ice-blue Ruta default
+ * when disconnected) so neutral surfaces stay calm and consistent across devices and Android versions.
  */
 fun resolvePaletteForContext(context: Context, spec: BrandThemeSpec, isDark: Boolean): RutaPalette {
-    val base = if (isDark) spec.dark else spec.light
-    if (Build.VERSION.SDK_INT < 31) return base
-    val dyn = runCatching {
-        if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    }.getOrNull() ?: return base
-    // Verify dynamic neutrals are valid and distinct before applying.
-    if (dyn.surface == dyn.onSurface) return base
-    return base.copy(
-        background = dyn.background.toArgb(),
-        surface = dyn.surface.toArgb(),
-        surfaceContainerLowest = dyn.surfaceContainerLowest.toArgb(),
-        surfaceContainerLow = dyn.surfaceContainerLow.toArgb(),
-        surfaceContainer = dyn.surfaceContainer.toArgb(),
-        surfaceContainerHigh = dyn.surfaceContainerHigh.toArgb(),
-        surfaceContainerHighest = dyn.surfaceContainerHighest.toArgb(),
-        onSurface = dyn.onSurface.toArgb(),
-        onSurfaceVariant = dyn.onSurfaceVariant.toArgb(),
-        outline = dyn.outline.toArgb(),
-        outlineVariant = dyn.outlineVariant.toArgb(),
-        inverseSurface = dyn.inverseSurface.toArgb(),
-        inverseOnSurface = dyn.inverseOnSurface.toArgb()
-    )
+    @Suppress("UNUSED_PARAMETER")
+    val unused = context
+    return if (isDark) spec.dark else spec.light
 }
 
 @Composable
@@ -399,7 +380,7 @@ fun RutaTheme(
     val targetPalette = remember(spec.id, isDark) { resolvePaletteForContext(context, spec, isDark) }
 
     SideEffect {
-        Theme.applyPalette(targetPalette, dynamic = Build.VERSION.SDK_INT >= 31)
+        Theme.applyPalette(targetPalette, dynamic = false)
     }
 
     val target = remember(spec.id, targetPalette) { paletteToColors(spec.id, targetPalette) }

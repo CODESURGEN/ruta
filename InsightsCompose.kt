@@ -180,43 +180,51 @@ fun InsightsScreenUi(
             return@Column
         }
 
-        // Borderless 4-column summary strip
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        // Unified 4-column precision summary card
+        RutaCard(
+            radius = RutaRadius.tile,
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp)
         ) {
-            SummaryCell(
-                label = "Distance",
-                value = state.sumDistanceVal,
-                unit = state.sumDistanceUnit,
-                note = null,
-                onClick = callbacks.onExplainDistance,
-                modifier = Modifier.weight(1f)
-            )
-            SummaryCell(
-                label = "Rides",
-                value = state.sumRidesVal,
-                unit = null,
-                note = null,
-                onClick = callbacks.onExplainRides,
-                modifier = Modifier.weight(1f)
-            )
-            SummaryCell(
-                label = "Efficiency",
-                value = state.sumEfficiencyVal,
-                unit = state.sumEfficiencyUnit,
-                note = state.sumEfficiencyNote,
-                onClick = callbacks.onExplainEfficiency,
-                modifier = Modifier.weight(1f)
-            )
-            SummaryCell(
-                label = "Charges",
-                value = state.sumChargesVal,
-                unit = null,
-                note = null,
-                onClick = callbacks.onExplainCharges,
-                modifier = Modifier.weight(1f)
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SummaryCell(
+                    label = "Distance",
+                    value = state.sumDistanceVal,
+                    unit = state.sumDistanceUnit,
+                    note = null,
+                    onClick = callbacks.onExplainDistance,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.width(1.dp).height(32.dp).background(colors.outlineVariant))
+                SummaryCell(
+                    label = "Rides",
+                    value = state.sumRidesVal,
+                    unit = null,
+                    note = null,
+                    onClick = callbacks.onExplainRides,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.width(1.dp).height(32.dp).background(colors.outlineVariant))
+                SummaryCell(
+                    label = "Efficiency",
+                    value = state.sumEfficiencyVal,
+                    unit = state.sumEfficiencyUnit,
+                    note = state.sumEfficiencyNote,
+                    onClick = callbacks.onExplainEfficiency,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(Modifier.width(1.dp).height(32.dp).background(colors.outlineVariant))
+                SummaryCell(
+                    label = "Charges",
+                    value = state.sumChargesVal,
+                    unit = null,
+                    note = null,
+                    onClick = callbacks.onExplainCharges,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
 
         Spacer(Modifier.height(RutaSpacing.cardGap))

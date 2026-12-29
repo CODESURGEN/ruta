@@ -195,14 +195,18 @@ private fun RidesListUi(state: RidesUiState, cb: RidesCallbacks, colors: RutaCol
             LiveRideComposeCard(live, colors)
         }
 
-        // This week borderless summary
+        // This week precision summary strip
         if (state.showWeek) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("This week", style = MaterialTheme.typography.titleSmall, color = colors.primary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    WeekSummaryCell(state.weekDistanceVal, state.weekDistanceUnit, "Distance", Modifier.weight(1f), cb.onWeekDistance)
-                    WeekSummaryCell(state.weekCountVal, state.weekCountUnit, "Rides", Modifier.weight(1f), cb.onWeekCount)
-                    WeekSummaryCell(state.weekTopVal, state.weekTopUnit, "Top speed", Modifier.weight(1f), cb.onWeekTop)
+                RutaSectionHeader("This week")
+                RutaCard(radius = RutaRadius.tile, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        WeekSummaryCell(state.weekDistanceVal, state.weekDistanceUnit, "Distance", Modifier.weight(1f), cb.onWeekDistance)
+                        Box(Modifier.width(1.dp).height(34.dp).background(colors.outlineVariant))
+                        WeekSummaryCell(state.weekCountVal, state.weekCountUnit, "Rides", Modifier.weight(1f), cb.onWeekCount)
+                        Box(Modifier.width(1.dp).height(34.dp).background(colors.outlineVariant))
+                        WeekSummaryCell(state.weekTopVal, state.weekTopUnit, "Top speed", Modifier.weight(1f), cb.onWeekTop)
+                    }
                 }
             }
         }
