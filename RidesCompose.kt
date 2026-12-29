@@ -487,6 +487,29 @@ private fun RideDetailUi(detail: RideDetailUiState, cb: RidesCallbacks, colors: 
                     Spacer(Modifier.width(8.dp))
                     Text(detail.toTime, style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                 }
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Time", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            Text(listOfNotNull(detail.durationVal, detail.durationUnit).joinToString(" "), style = MaterialTheme.typography.titleSmall, color = colors.primary)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Distance", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            Text(listOfNotNull(detail.distanceVal, detail.distanceUnit).joinToString(" "), style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Battery", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            Text(listOfNotNull(detail.usedVal, detail.usedUnit).joinToString(" "), style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                        }
+                    }
+                }
             }
         }
 

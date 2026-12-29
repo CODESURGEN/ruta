@@ -11,6 +11,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,9 +48,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
@@ -322,16 +326,8 @@ fun HomeScreenUi(state: HomeUiState, cb: HomeCallbacks) {
             }
         }
 
-        // Minimalistic nearby chargers button
-        RutaListGroup {
-            RutaListRow(
-                headline = "Nearby chargers",
-                supporting = "Vida, Ather & community",
-                icon = "ev_station",
-                trailing = { RutaIcon("chevron_right", tint = colors.onSurfaceVariant) },
-                onClick = cb.onOpenChargers
-            )
-        }
+        // Dark Obsidian Action Dock (Connect / Nearby chargers)
+        HomeObsidianDock(state = state, cb = cb)
 
         // Live ride / charging card
         state.liveCard?.let { live ->
@@ -348,11 +344,20 @@ fun HomeScreenUi(state: HomeUiState, cb: HomeCallbacks) {
                         RutaIcon("location_on", size = 18.dp, tint = colors.warning, contentDescription = "Searching for GPS")
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    LiveStatCell(live.statAValue, live.statAUnit, Modifier.weight(1f))
-                    LiveStatCell(live.statBValue, live.statBUnit, Modifier.weight(1f))
-                    LiveStatCell(live.statCValue, live.statCUnit, Modifier.weight(1f))
+                Spacer(Modifier.height(12.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = colors.surfaceContainerHigh,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        LiveStatCell(live.statAValue, live.statAUnit, Modifier.weight(1f))
+                        LiveStatCell(live.statBValue, live.statBUnit, Modifier.weight(1f))
+                        LiveStatCell(live.statCValue, live.statCUnit, Modifier.weight(1f))
+                    }
                 }
             }
         }
@@ -515,17 +520,204 @@ fun HomeScreenUi(state: HomeUiState, cb: HomeCallbacks) {
                 }
             }
         }
+    }
+}
 
-        // Offline: full-width Connect button (hidden while live or connecting)
-        if (state.linkPhase == LinkPhase.IDLE) {
-            Spacer(Modifier.height(4.dp))
-            RutaPrimaryButton(
-                text = if (state.hasActiveScooter) "Connect" else "Add scooter",
-                icon = "electric_moped",
+@Composable
+private fun HomeObsidianDock(state: HomeUiState, cb: HomeCallbacks) {
+    val colors = LocalRutaColors.current
+    val isOffline = state.linkPhase == LinkPhase.IDLE
+    val dockBg = Color(0xFF0E141E)
+    val dockSurface = Color(0xFF1A2332)
+    val dockBorder = Color.White.copy(alpha = 0.12f)
+    val rangeSummary = state.rangeKm?.let { "${it.roundToInt()} km range" } ?: "Ready to ride"
+    val socSummary = state.totalSoc?.let { "${it.roundToInt()}%" } ?: Amounts.NONE
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = dockBg,
+        border = BorderStroke(1.dp, dockBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                onClick = cb.onConnect
-            )
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isOffline) "Scooter link" else "Fast chargers",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = if (isOffline) rangeSummary else socSummary,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White
+                    )
+                    if (!isOffline) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "· $rangeSummary",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.primary
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = dockSurface,
+                    border = BorderStroke(1.dp, dockBorder),
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = cb.onOpenChargers)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        RutaIcon(
+                            name = "ev_station",
+                            filled = true,
+                            tint = colors.primary,
+                            size = 22.dp,
+                            contentDescription = "Nearby chargers"
+                        )
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = colors.primary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp)
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = if (isOffline) cb.onConnect else cb.onOpenChargers)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RutaIcon(
+                            name = if (isOffline) "electric_moped" else "bolt",
+                            filled = true,
+                            tint = colors.onPrimary,
+                            size = 20.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = when {
+                                isOffline && state.hasActiveScooter -> "Connect"
+                                isOffline -> "Add scooter"
+                                else -> "Nearby chargers"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            color = colors.onPrimary
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun StudioScooterStage(
+    accent: Color,
+    isLive: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = LocalRutaColors.current
+    val framePath = remember { Path() }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.58f
+
+        // Soft studio glow behind scooter
+        drawOval(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    accent.copy(alpha = if (isLive) 0.24f else 0.10f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy - h * 0.08f),
+                radius = w * 0.44f
+            ),
+            topLeft = Offset(cx - w * 0.44f, 0f),
+            size = Size(w * 0.88f, h)
+        )
+
+        // Glowing studio podium ellipse
+        val podiumW = w * 0.52f
+        val podiumH = h * 0.22f
+        val podiumTop = cy + h * 0.18f
+        drawOval(
+            brush = Brush.verticalGradient(
+                0.0f to accent.copy(alpha = 0.10f),
+                1.0f to accent.copy(alpha = 0.26f)
+            ),
+            topLeft = Offset(cx - podiumW * 0.5f, podiumTop),
+            size = Size(podiumW, podiumH)
+        )
+        drawOval(
+            color = accent.copy(alpha = if (isLive) 0.72f else 0.30f),
+            topLeft = Offset(cx - podiumW * 0.5f, podiumTop),
+            size = Size(podiumW, podiumH),
+            style = Stroke(width = 1.6.dp.toPx())
+        )
+
+        // Side-profile sleek EV scooter silhouette on podium
+        val wheelR = h * 0.13f
+        val rearX = cx - w * 0.13f
+        val frontX = cx + w * 0.14f
+        val wheelY = podiumTop + podiumH * 0.34f - wheelR * 0.55f
+
+        // Rear & front wheels
+        drawCircle(color = Color(0xFF14181F), radius = wheelR, center = Offset(rearX, wheelY))
+        drawCircle(color = accent.copy(alpha = 0.65f), radius = wheelR * 0.52f, center = Offset(rearX, wheelY), style = Stroke(2.dp.toPx()))
+        drawCircle(color = Color(0xFF14181F), radius = wheelR, center = Offset(frontX, wheelY))
+        drawCircle(color = accent.copy(alpha = 0.65f), radius = wheelR * 0.52f, center = Offset(frontX, wheelY), style = Stroke(2.dp.toPx()))
+
+        // Deck + body + stem
+        framePath.reset()
+        framePath.moveTo(rearX - wheelR * 0.3f, wheelY - wheelR * 0.6f)
+        framePath.lineTo(rearX + w * 0.05f, wheelY - h * 0.20f)
+        framePath.lineTo(frontX - w * 0.05f, wheelY - h * 0.18f)
+        framePath.lineTo(frontX - w * 0.07f, wheelY - h * 0.46f)
+        drawPath(
+            path = framePath,
+            color = colors.onSurface.copy(alpha = 0.85f),
+            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Round)
+        )
+
+        // Handlebar + glowing headlight dot
+        val topStemX = frontX - w * 0.07f
+        val topStemY = wheelY - h * 0.46f
+        drawLine(
+            color = colors.onSurface,
+            start = Offset(topStemX - 8.dp.toPx(), topStemY),
+            end = Offset(topStemX + 8.dp.toPx(), topStemY),
+            strokeWidth = 3.5.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        drawCircle(
+            color = accent,
+            radius = 3.5.dp.toPx(),
+            center = Offset(topStemX + 6.dp.toPx(), topStemY + 6.dp.toPx())
+        )
     }
 }
 
@@ -570,8 +762,17 @@ private fun HomeClusterHero(state: HomeUiState, cb: HomeCallbacks) {
         modifier = Modifier.semantics { contentDescription = "$spoken Double-tap for details" },
         onClick = cb.onExplainBattery
     ) {
+        StudioScooterStage(
+            accent = arcColor,
+            isLive = !offline,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(92.dp)
+                .alpha(contentAlpha)
+        )
+        Spacer(Modifier.height(4.dp))
         Box(
-            modifier = Modifier.fillMaxWidth().height(210.dp).alpha(contentAlpha),
+            modifier = Modifier.fillMaxWidth().height(196.dp).alpha(contentAlpha),
             contentAlignment = Alignment.Center
         ) {
             Canvas(modifier = Modifier.size(200.dp)) {

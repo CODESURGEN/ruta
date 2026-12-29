@@ -234,8 +234,20 @@ fun RutaMetricTile(
         onClick = onClick
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            RutaIcon(icon, size = 18.dp, tint = colors.onSurfaceVariant)
-            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(if (dimmed) colors.surfaceContainerHighest else colors.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                RutaIcon(
+                    icon,
+                    size = 16.dp,
+                    tint = if (dimmed) colors.onSurfaceVariant else colors.primary
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,

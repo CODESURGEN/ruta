@@ -154,7 +154,7 @@ fun NavigateScreenUi(
 
         GlassRoadCockpitHero(
             state = state,
-            onClick = callbacks.onExplainHero
+            callbacks = callbacks
         )
 
         AnimatedVisibility(visible = state.rangeVerdict != null) {
@@ -282,18 +282,18 @@ fun NavigateScreenUi(
 @Composable
 private fun GlassRoadCockpitHero(
     state: NavigateUiState,
-    onClick: () -> Unit
+    callbacks: NavigateCallbacks
 ) {
     val colors = LocalRutaColors.current
     val animated = Motion.enabled()
 
     val tileBg by animateColorAsState(
-        targetValue = if (state.isTileVivid) colors.primaryContainer else colors.surfaceContainerHigh,
+        targetValue = if (state.isTileVivid) colors.primary else colors.primaryContainer,
         animationSpec = if (animated) tween(200) else snap(),
         label = "navTileBg"
     )
     val tileFg by animateColorAsState(
-        targetValue = if (state.isTileVivid) colors.onPrimaryContainer else colors.onSurface,
+        targetValue = if (state.isTileVivid) colors.onPrimary else colors.onPrimaryContainer,
         animationSpec = if (animated) tween(200) else snap(),
         label = "navTileFg"
     )
@@ -336,21 +336,24 @@ private fun GlassRoadCockpitHero(
 
     val heroShape = RoundedCornerShape(RutaRadius.hero)
     val glassBorder = colors.onSurface.copy(alpha = 0.14f)
-    val glassBg = colors.surface.copy(alpha = 0.72f)
-    val glassCardBg = colors.surfaceContainerHigh.copy(alpha = 0.76f)
+    val glassCardBg = colors.surface.copy(alpha = 0.88f)
+    val darkGlassBg = Color(0xCC0E141E)
+    val darkDockBg = Color(0xFF0E141E)
+    val darkDockPill = Color(0xFF1A2332)
+    val darkDockBorder = Color.White.copy(alpha = 0.12f)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(344.dp)
+            .height(412.dp)
             .clip(heroShape)
             .border(1.dp, glassBorder, heroShape)
-            .clickable(onClick = onClick)
+            .clickable(onClick = callbacks.onExplainHero)
             .semantics(mergeDescendants = true) {
                 contentDescription = state.heroContentDesc
             }
     ) {
-        // 3D perspective road + minimalist scooter silhouette
+        // 3D perspective road + rider-POV handlebar cockpit
         RoadScooterScene(
             hasRoute = state.hasRoute,
             isLive = state.isLive,
@@ -359,7 +362,7 @@ private fun GlassRoadCockpitHero(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Top glassmorphic status + "Then" pills
+        // Top floating bar: circular setup/info button + dark-glass "Display On | Off" segmented pill
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -369,205 +372,357 @@ private fun GlassRoadCockpitHero(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Surface(
-                shape = RoundedCornerShape(50),
-                color = glassBg,
-                border = BorderStroke(1.dp, glassBorder)
+                shape = CircleShape,
+                color = darkGlassBg,
+                border = BorderStroke(1.dp, darkDockBorder),
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = callbacks.onShowSetup)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .alpha(dotAlpha)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = state.statusLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = when {
-                            state.isLive -> colors.onSurface
-                            state.isErrorStatus -> colors.error
-                            else -> colors.onSurfaceVariant
-                        }
+                Box(contentAlignment = Alignment.Center) {
+                    RutaIcon(
+                        name = "tune",
+                        tint = Color.White,
+                        size = 20.dp,
+                        contentDescription = "Scooter display setup"
                     )
                 }
             }
 
-            if (state.hasRoute && state.thenTurn != null) {
+            if (state.showDisplaySwitch) {
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = glassBg,
-                    border = BorderStroke(1.dp, glassBorder)
+                    color = darkGlassBg,
+                    border = BorderStroke(1.dp, darkDockBorder)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Then",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        RutaIcon(
-                            name = Icons.turnName(state.thenTurn),
-                            tint = colors.onSurface,
-                            size = 18.dp
-                        )
+                        val onBg = if (state.directionsEnabled) colors.primary else Color.Transparent
+                        val onFg = if (state.directionsEnabled) colors.onPrimary else Color.White.copy(alpha = 0.72f)
+                        val offBg = if (!state.directionsEnabled) darkDockPill else Color.Transparent
+                        val offFg = if (!state.directionsEnabled) Color.White else Color.White.copy(alpha = 0.72f)
+
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = onBg,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { callbacks.onToggleDirections(true) }
+                        ) {
+                            Text(
+                                text = "Scooter",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = onFg,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = offBg,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable { callbacks.onToggleDirections(false) }
+                        ) {
+                            Text(
+                                text = "Phone",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = offFg,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Center-top glassmorphic maneuver HUD (or idle prompt)
+        // 2-part frosted maneuver + scooter card (inspired by Screen 2)
         Crossfade(
             targetState = state.hasRoute,
             animationSpec = if (animated) tween(200) else snap(),
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
-                .padding(top = 56.dp, start = 14.dp, end = 14.dp),
+                .padding(top = 66.dp, start = 14.dp, end = 14.dp),
             label = "navGlassHud"
         ) { active ->
-            if (active) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = glassCardBg,
-                    border = BorderStroke(1.dp, glassBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = glassCardBg,
+                border = BorderStroke(1.dp, glassBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    if (active) {
+                        Row(
                             modifier = Modifier
-                                .size(58.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(tileBg),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RutaIcon(
-                                name = Icons.turnName(state.turn),
-                                tint = tileFg,
-                                size = 34.dp
-                            )
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.Bottom) {
-                                Text(
-                                    text = state.distanceText.ifEmpty { "—" },
-                                    style = MaterialTheme.typography.displayMedium,
-                                    color = colors.onSurface
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(tileBg),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                RutaIcon(
+                                    name = Icons.turnName(state.turn),
+                                    tint = tileFg,
+                                    size = 32.dp
                                 )
-                                if (state.distanceUnit.isNotEmpty()) {
-                                    Spacer(Modifier.width(5.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.Bottom) {
                                     Text(
-                                        text = state.distanceUnit,
-                                        style = MaterialTheme.typography.titleMedium,
+                                        text = state.distanceText.ifEmpty { "—" },
+                                        style = MaterialTheme.typography.headlineLarge,
+                                        color = colors.onSurface
+                                    )
+                                    if (state.distanceUnit.isNotEmpty()) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = state.distanceUnit,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = colors.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 4.dp)
+                                        )
+                                    }
+                                }
+                                if (state.road.isNotEmpty()) {
+                                    Text(
+                                        text = state.road,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = colors.onSurfaceVariant,
-                                        modifier = Modifier.padding(bottom = 7.dp)
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
-                            if (state.road.isNotEmpty()) {
+                            if (state.thenTurn != null) {
+                                Spacer(Modifier.width(8.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = darkDockBg
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Then",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = Color.White
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        RutaIcon(
+                                            name = Icons.turnName(state.thenTurn),
+                                            tint = Color.White,
+                                            size = 16.dp
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(colors.primaryContainer),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                RutaIcon(
+                                    name = "navigation",
+                                    tint = colors.onPrimaryContainer,
+                                    size = 26.dp
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = state.road,
+                                    text = if (state.endedLongRoute) "Route ended" else "No route yet",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = colors.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
+                                    color = colors.onSurface
+                                )
+                                Text(
+                                    text = "Open Google Maps to start",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant
                                 )
                             }
                         }
                     }
-                }
-            } else {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = glassCardBg,
-                    border = BorderStroke(1.dp, glassBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+
+                    HorizontalDivider(color = colors.outlineVariant)
+
+                    // Lower scooter link status strip inside the frosted card
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(colors.secondaryContainer),
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(colors.surfaceContainerHigh),
                             contentAlignment = Alignment.Center
                         ) {
                             RutaIcon(
-                                name = "navigation",
-                                tint = colors.onSecondaryContainer,
-                                size = 24.dp
+                                name = "electric_moped",
+                                filled = true,
+                                tint = colors.primary,
+                                size = 20.dp
                             )
                         }
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .alpha(dotAlpha)
+                                        .clip(CircleShape)
+                                        .background(dotColor)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = state.statusLabel,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (state.isErrorStatus) colors.error else colors.onSurface
+                                )
+                            }
                             Text(
-                                text = if (state.endedLongRoute) "Route ended" else "No route yet",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.onSurface
-                            )
-                            Text(
-                                text = "Open Google Maps to start",
+                                text = if (active) "ETA ${state.arrivalText}${state.arrivalUnit ?: ""}" else "Ready for directions",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = colors.onSurfaceVariant
                             )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = colors.surfaceContainerHigh,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = callbacks.onShowTroubleshoot)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                RutaIcon(
+                                    name = "info",
+                                    tint = colors.onSurfaceVariant,
+                                    size = 18.dp,
+                                    contentDescription = "Directions troubleshooting"
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Bottom glassmorphic telemetry dock (Arrival / Time / Distance left)
-        if (state.hasRoute) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = colors.surface.copy(alpha = 0.80f),
-                border = BorderStroke(1.dp, glassBorder),
+        // Bottom dark obsidian cockpit dock (inspired by Screen 2)
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = darkDockBg,
+            border = BorderStroke(1.dp, darkDockBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.BottomCenter)
+                .padding(12.dp)
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .padding(14.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
+                Surface(
+                    shape = CircleShape,
+                    color = darkDockPill,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 11.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = callbacks.onOpenMaps)
                 ) {
-                    NavFact(
-                        icon = "schedule",
-                        value = state.arrivalText,
-                        unit = state.arrivalUnit,
-                        modifier = Modifier.weight(1f)
-                    )
-                    NavFact(
-                        icon = "timer",
-                        value = state.timeLeftText,
-                        unit = state.timeLeftUnit,
-                        modifier = Modifier.weight(1f)
-                    )
-                    NavFact(
-                        icon = "route",
-                        value = state.kmLeftText,
-                        unit = state.kmLeftUnit,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        RutaIcon(
+                            name = "map",
+                            tint = Color.White,
+                            size = 20.dp,
+                            contentDescription = "Open Maps"
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = darkDockPill,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RutaIcon(
+                            name = "timer",
+                            tint = colors.primary,
+                            size = 16.dp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        val dockText = if (state.hasRoute) {
+                            "${state.timeLeftText}${state.timeLeftUnit?.let { " $it" } ?: ""} (${state.kmLeftText}${state.kmLeftUnit?.let { " $it" } ?: ""})"
+                        } else {
+                            "Tap Open Maps"
+                        }
+                        Text(
+                            text = dockText,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                // Glowing circular arrival / distance badge
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(darkDockPill)
+                        .border(2.dp, colors.primary, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = if (state.hasRoute) state.kmLeftText else "—",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = state.kmLeftUnit ?: "km",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.primary,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -586,7 +741,6 @@ private fun RoadScooterScene(
     val roadPath = remember { Path() }
     val routeRibbon = remember { Path() }
     val beamPath = remember { Path() }
-    val bodyPath = remember { Path() }
 
     val turnDirection = when (turn) {
         NavTurn.LEFT, NavTurn.SLIGHT_LEFT, NavTurn.SHARP_LEFT,
@@ -601,33 +755,33 @@ private fun RoadScooterScene(
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val horizonY = h * 0.36f
+        val horizonY = h * 0.42f
         val cx = w * 0.5f
 
-        // 1. Atmospheric backdrop + horizon glow
+        // 1. Atmospheric sky + horizon glow
         drawRect(
             brush = Brush.verticalGradient(
-                0.0f to colors.background,
-                0.36f to colors.surfaceContainerHigh,
+                0.0f to colors.primary.copy(alpha = 0.20f),
+                0.42f to colors.surfaceContainerHigh,
                 1.0f to colors.surface
             )
         )
         drawOval(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    colors.primary.copy(alpha = if (hasRoute) 0.22f else 0.08f),
+                    colors.primary.copy(alpha = if (hasRoute) 0.24f else 0.10f),
                     Color.Transparent
                 ),
                 center = Offset(cx, horizonY),
-                radius = w * 0.58f
+                radius = w * 0.60f
             ),
-            topLeft = Offset(cx - w * 0.58f, horizonY - h * 0.22f),
-            size = Size(w * 1.16f, h * 0.44f)
+            topLeft = Offset(cx - w * 0.60f, horizonY - h * 0.18f),
+            size = Size(w * 1.20f, h * 0.36f)
         )
 
         // 2. 3D perspective road trapezoid
-        val topHalfW = w * 0.08f
-        val botHalfW = w * 0.46f
+        val topHalfW = w * 0.09f
+        val botHalfW = w * 0.48f
         roadPath.reset()
         roadPath.moveTo(cx - topHalfW, horizonY)
         roadPath.lineTo(cx + topHalfW, horizonY)
@@ -645,10 +799,10 @@ private fun RoadScooterScene(
             )
         )
 
-        // Subtle perspective depth lines across road
+        // Perspective depth ticks
         val gridSteps = 5
         for (i in 1..gridSteps) {
-            val t = (i.toFloat() / gridSteps.toFloat())
+            val t = i.toFloat() / gridSteps.toFloat()
             val y = horizonY + (h - horizonY) * (t * t)
             val half = topHalfW + (botHalfW - topHalfW) * (t * t)
             drawLine(
@@ -660,19 +814,9 @@ private fun RoadScooterScene(
         }
 
         // Glowing road edge rails
-        val railColor = colors.primary.copy(alpha = if (hasRoute) 0.60f else 0.22f)
-        drawLine(
-            color = railColor,
-            start = Offset(cx - topHalfW, horizonY),
-            end = Offset(cx - botHalfW, h),
-            strokeWidth = 2.dp.toPx()
-        )
-        drawLine(
-            color = railColor,
-            start = Offset(cx + topHalfW, horizonY),
-            end = Offset(cx + botHalfW, h),
-            strokeWidth = 2.dp.toPx()
-        )
+        val railColor = colors.primary.copy(alpha = if (hasRoute) 0.65f else 0.25f)
+        drawLine(color = railColor, start = Offset(cx - topHalfW, horizonY), end = Offset(cx - botHalfW, h), strokeWidth = 2.dp.toPx())
+        drawLine(color = railColor, start = Offset(cx + topHalfW, horizonY), end = Offset(cx + botHalfW, h), strokeWidth = 2.dp.toPx())
 
         // Perspective dashed center line
         val dashCount = 6
@@ -683,7 +827,7 @@ private fun RoadScooterScene(
                 val y0 = horizonY + (h - horizonY) * (rawT0 * rawT0)
                 val y1 = horizonY + (h - horizonY) * (rawT1 * rawT1)
                 drawLine(
-                    color = colors.onSurfaceVariant.copy(alpha = 0.28f * (0.3f + rawT0 * 0.7f)),
+                    color = colors.onSurfaceVariant.copy(alpha = 0.30f * (0.3f + rawT0 * 0.7f)),
                     start = Offset(cx, y0),
                     end = Offset(cx, y1),
                     strokeWidth = (1.5f + rawT0 * 2.5f).dp.toPx(),
@@ -693,21 +837,16 @@ private fun RoadScooterScene(
         }
 
         // 3. Active navigation route ribbon curving toward turn direction
-        val scooterY = if (hasRoute) h * 0.64f else h * 0.70f
+        val barY = h * 0.78f
         if (hasRoute) {
             val targetX = cx + turnDirection * (w * 0.14f)
             routeRibbon.reset()
-            routeRibbon.moveTo(cx, scooterY - 20.dp.toPx())
-            routeRibbon.quadraticTo(
-                cx,
-                (scooterY + horizonY) * 0.5f,
-                targetX,
-                horizonY + 8.dp.toPx()
-            )
+            routeRibbon.moveTo(cx, barY - 26.dp.toPx())
+            routeRibbon.quadraticTo(cx, (barY + horizonY) * 0.5f, targetX, horizonY + 8.dp.toPx())
             drawPath(
                 path = routeRibbon,
-                color = colors.primary.copy(alpha = if (isLive) 0.30f else 0.16f),
-                style = Stroke(width = 16.dp.toPx(), cap = StrokeCap.Round)
+                color = colors.primary.copy(alpha = if (isLive) 0.28f else 0.14f),
+                style = Stroke(width = 18.dp.toPx(), cap = StrokeCap.Round)
             )
             drawPath(
                 path = routeRibbon,
@@ -716,105 +855,76 @@ private fun RoadScooterScene(
             )
         }
 
-        // 4. Headlight cone on road
+        // 4. Forward headlight cone
         beamPath.reset()
-        beamPath.moveTo(cx - 10.dp.toPx(), scooterY - 12.dp.toPx())
-        beamPath.lineTo(cx + 10.dp.toPx(), scooterY - 12.dp.toPx())
-        beamPath.lineTo(cx + 42.dp.toPx(), horizonY + 26.dp.toPx())
-        beamPath.lineTo(cx - 42.dp.toPx(), horizonY + 26.dp.toPx())
+        beamPath.moveTo(cx - 12.dp.toPx(), barY - 12.dp.toPx())
+        beamPath.lineTo(cx + 12.dp.toPx(), barY - 12.dp.toPx())
+        beamPath.lineTo(cx + 46.dp.toPx(), horizonY + 26.dp.toPx())
+        beamPath.lineTo(cx - 46.dp.toPx(), horizonY + 26.dp.toPx())
         beamPath.close()
         drawPath(
             path = beamPath,
             brush = Brush.verticalGradient(
                 0.0f to Color.Transparent,
-                1.0f to colors.primary.copy(alpha = if (hasRoute) 0.16f else 0.07f),
+                1.0f to colors.primary.copy(alpha = if (hasRoute) 0.15f else 0.06f),
                 startY = horizonY + 26.dp.toPx(),
-                endY = scooterY - 12.dp.toPx()
+                endY = barY - 12.dp.toPx()
             )
         )
 
-        // 5. Minimalist 3D rear-perspective scooter silhouette
-        val sScale = if (hasRoute) 0.95f else 1.08f
-        val baseW = 48.dp.toPx() * sScale
-        val baseH = 62.dp.toPx() * sScale
-
-        // Ground shadow
-        drawOval(
-            color = Color.Black.copy(alpha = 0.42f),
-            topLeft = Offset(cx - baseW * 0.65f, scooterY + baseH * 0.34f),
-            size = Size(baseW * 1.3f, baseH * 0.24f)
-        )
-
-        // Rear tire
-        drawRoundRect(
-            color = Color(0xFF14171A),
-            topLeft = Offset(cx - baseW * 0.17f, scooterY + baseH * 0.14f),
-            size = Size(baseW * 0.34f, baseH * 0.30f),
-            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-        )
-
-        // Sculpted rear fairing / body shell
-        bodyPath.reset()
-        bodyPath.moveTo(cx - baseW * 0.42f, scooterY + baseH * 0.12f)
-        bodyPath.lineTo(cx - baseW * 0.34f, scooterY - baseH * 0.16f)
-        bodyPath.lineTo(cx + baseW * 0.34f, scooterY - baseH * 0.16f)
-        bodyPath.lineTo(cx + baseW * 0.42f, scooterY + baseH * 0.12f)
-        bodyPath.quadraticTo(cx, scooterY + baseH * 0.24f, cx - baseW * 0.42f, scooterY + baseH * 0.12f)
-        bodyPath.close()
-
-        drawPath(
-            path = bodyPath,
-            brush = Brush.verticalGradient(
-                0.0f to colors.onSurface.copy(alpha = 0.28f),
-                1.0f to colors.surfaceContainerHighest
-            )
-        )
-        drawPath(
-            path = bodyPath,
-            color = colors.onSurface.copy(alpha = 0.22f),
-            style = Stroke(width = 1.dp.toPx())
-        )
-
-        // Seat & upper cowl
-        drawRoundRect(
-            color = Color(0xFF1D2228),
-            topLeft = Offset(cx - baseW * 0.25f, scooterY - baseH * 0.30f),
-            size = Size(baseW * 0.50f, baseH * 0.20f),
-            cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
-        )
-
-        // Handlebar & mirrors
-        val barY = scooterY - baseH * 0.38f
+        // 5. Rider-POV Scooter Handlebar & Central Digital Pod (inspired by Screen 2)
+        // Left & right handlebar grips
         drawLine(
-            color = colors.onSurface.copy(alpha = 0.72f),
-            start = Offset(cx - baseW * 0.48f, barY),
-            end = Offset(cx + baseW * 0.48f, barY),
-            strokeWidth = 3.dp.toPx(),
+            color = Color(0xFF14181F),
+            start = Offset(w * 0.10f, barY + 6.dp.toPx()),
+            end = Offset(cx - 28.dp.toPx(), barY),
+            strokeWidth = 10.dp.toPx(),
             cap = StrokeCap.Round
         )
-        drawOval(
-            color = colors.surfaceContainerHighest,
-            topLeft = Offset(cx - baseW * 0.58f, barY - 7.dp.toPx()),
-            size = Size(10.dp.toPx(), 6.dp.toPx())
+        drawLine(
+            color = Color(0xFF14181F),
+            start = Offset(cx + 28.dp.toPx(), barY),
+            end = Offset(w * 0.90f, barY + 6.dp.toPx()),
+            strokeWidth = 10.dp.toPx(),
+            cap = StrokeCap.Round
         )
-        drawOval(
-            color = colors.surfaceContainerHighest,
-            topLeft = Offset(cx + baseW * 0.58f - 10.dp.toPx(), barY - 7.dp.toPx()),
-            size = Size(10.dp.toPx(), 6.dp.toPx())
+        // Subtle metallic handlebar highlight
+        drawLine(
+            color = Color.White.copy(alpha = 0.16f),
+            start = Offset(w * 0.14f, barY + 3.dp.toPx()),
+            end = Offset(w * 0.86f, barY + 3.dp.toPx()),
+            strokeWidth = 2.dp.toPx(),
+            cap = StrokeCap.Round
         )
-
-        // Glowing LED tail-light bar
-        val tailY = scooterY - baseH * 0.04f
+        // Steering stem
+        drawLine(
+            color = Color(0xFF14181F),
+            start = Offset(cx, barY + 10.dp.toPx()),
+            end = Offset(cx, h),
+            strokeWidth = 12.dp.toPx(),
+            cap = StrokeCap.Round
+        )
+        // Central mini cockpit display pod
+        val podW = 54.dp.toPx()
+        val podH = 32.dp.toPx()
         drawRoundRect(
-            color = colors.error.copy(alpha = 0.38f),
-            topLeft = Offset(cx - baseW * 0.28f, tailY - 4.dp.toPx()),
-            size = Size(baseW * 0.56f, 10.dp.toPx()),
-            cornerRadius = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+            color = Color(0xFF0E141E),
+            topLeft = Offset(cx - podW * 0.5f, barY - podH * 0.55f),
+            size = Size(podW, podH),
+            cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx())
         )
         drawRoundRect(
-            color = colors.error,
-            topLeft = Offset(cx - baseW * 0.22f, tailY - 1.dp.toPx()),
-            size = Size(baseW * 0.44f, 4.dp.toPx()),
+            color = colors.primary.copy(alpha = if (hasRoute) 0.75f else 0.35f),
+            topLeft = Offset(cx - podW * 0.5f, barY - podH * 0.55f),
+            size = Size(podW, podH),
+            cornerRadius = CornerRadius(9.dp.toPx(), 9.dp.toPx()),
+            style = Stroke(width = 1.5.dp.toPx())
+        )
+        // Glowing indicator bar inside pod
+        drawRoundRect(
+            color = colors.primary,
+            topLeft = Offset(cx - 12.dp.toPx(), barY - 3.dp.toPx()),
+            size = Size(24.dp.toPx(), 4.dp.toPx()),
             cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
         )
     }
