@@ -14,7 +14,7 @@ android {
         applicationId = "dev.codesurgen.ruta"
         minSdk = 30
         targetSdk = 36
-        versionCode = 123
+        versionCode = 124
         versionName = "1.1.0"
     }
 

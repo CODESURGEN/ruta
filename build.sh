@@ -48,7 +48,7 @@ done
 unset _name _saved
 
 # Single source of truth for the version and SDK levels; aapt2 injects them into the manifest.
-VERSION_CODE=123
+VERSION_CODE=124
 VERSION_NAME=1.1.0
 MIN_SDK=30
 TARGET_SDK=36
