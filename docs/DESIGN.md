@@ -210,3 +210,82 @@ mark, licences, the non-affiliation line).
   Bluetooth settings" to unpair.
 - **Auto-connect:** on launch and when Bluetooth turns on, connect to the active saved scooter; a short drop
   reconnects for about 2 minutes.
+
+
+---
+
+## Compose Redesign ("Cockpit calm, brand aware")
+
+### Design tokens (Dark & Light)
+
+All Compose screens (`HomeCompose.kt`, `NavigateCompose.kt`, `RidesCompose.kt`, `InsightsCompose.kt`, `MoreCompose.kt`, `OnboardingCompose.kt`) consume `LocalRutaColors.current` and `MaterialTheme` roles from `ComposeTheme.kt` and `BrandTheme.kt`.
+
+#### Ruta Dark Fallback Roles
+| Role | Hex |
+|---|---|
+| `background` | `#0A100C` |
+| `surface` | `#121A14` |
+| `surfaceContainerHigh` | `#1B261D` |
+| `surfaceContainerHighest` | `#243128` |
+| `outlineVariant` | `#2A3A2E` |
+| `outline` | `#3B5140` |
+| `primary` | `#B7F36B` |
+| `onPrimary` | `#12240B` |
+| `primaryContainer` | `#2E4A1E` |
+| `onPrimaryContainer` | `#D8FBB5` |
+| `secondaryContainer` | `#1E2B21` |
+| `onSecondaryContainer` | `#CFE3CF` |
+| `tertiary` | `#7FE0C4` |
+| `tertiaryContainer` | `#17453A` |
+| `onTertiaryContainer` | `#B8F3E4` |
+| `warning` | `#F0C36A` |
+| `warningContainer` | `#3A2D12` |
+| `onWarningContainer` | `#FFE2B0` |
+| `error` | `#F2B8B5` |
+| `errorContainer` | `#4A1F1C` |
+| `onErrorContainer` | `#FFDAD6` |
+| `onSurface` | `#F0F5EC` |
+| `onSurfaceVariant` | `#A7B5A8` |
+
+#### Ruta Light Fallback Roles
+| Role | Hex |
+|---|---|
+| `background` | `#F5F8F3` |
+| `surface` | `#FBFDF9` |
+| `surfaceContainerHigh` | `#E3E9DF` |
+| `surfaceContainerHighest` | `#DCE3D7` |
+| `outlineVariant` | `#C4CFC5` |
+| `outline` | `#6B7B6D` |
+| `primary` | `#336900` |
+| `onPrimary` | `#FFFFFF` |
+| `primaryContainer` | `#D3F7A6` |
+| `onPrimaryContainer` | `#102200` |
+| `secondaryContainer` | `#DCE8DC` |
+| `onSecondaryContainer` | `#162417` |
+| `tertiary` | `#006856` |
+| `tertiaryContainer` | `#B8F3E4` |
+| `onTertiaryContainer` | `#00211A` |
+| `error` | `#B3261E` |
+| `errorContainer` | `#F9DEDC` |
+| `onErrorContainer` | `#410E0B` |
+| `onSurface` | `#141C16` |
+| `onSurfaceVariant` | `#414E43` |
+
+### Connected-Brand Registry (`BrandThemeRegistry`)
+
+`BrandThemeRegistry.resolve(connected, brand)` maps active scooter `Brand` metadata (never MAC or PIN) to tonally derived dark and light `RutaPalette` instances verified by `BrandThemeTest` to meet >= 4.5:1 text contrast and >= 3.0:1 large/chart contrast:
+
+| Brand ID | Display Name | Primary Seed | Tertiary Seed | Monogram |
+|---|---|---|---|---|
+| `ruta` (fallback) | Ruta | `#B7F36B` | `#7FE0C4` | `R` |
+| `hero_vida` | Hero VIDA | `#FF5722` | `#FF0000` | `HV` |
+| `tvs_iqube` | TVS iQube | `#2484C6` | `#253C80` | `TV` |
+| `ola_electric` | Ola Electric | `#16AA51` | `#D6DF22` | `OL` |
+| `ather_energy` | Ather Energy | `#56B33B` | `#7FE0C4` | `AT` |
+| `bajaj_chetak` | Bajaj Chetak | `#47BCC8` | `#7FE0C4` | `BC` |
+| `simple_energy` | Simple Energy | `#FF3B30` | `#00D4FF` | `SE` |
+| `river_mobility` | River Mobility | `#2B5B84` | `#F5C518` | `RM` |
+| `ultraviolette` | Ultraviolette | `#E62E2D` | `#7FE0C4` | `UV` |
+
+- Battery level colour policy: `>= 60%` uses `primary`, `25–59%` uses `tertiary`, `< 25%` uses `error`; charging always uses `tertiary`.
+- Fixed Ruta badge (`RutaBrandMark`): `#B7F36B` background and `#0E1A12` ink regardless of connected brand.

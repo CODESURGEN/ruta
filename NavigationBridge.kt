@@ -272,15 +272,31 @@ class MapsNavigationListener : NotificationListenerService() {
         if (sbn.packageName == MAPS) onMapsNotification(sbn) else PhoneBridge.notificationPosted(this, sbn)
     }
 
+    private var lastIgnoredKey: String? = null
+
     private fun onMapsNotification(sbn: StatusBarNotification) {
         val notification = sbn.notification
-        val navigation = notification.category == Notification.CATEGORY_NAVIGATION ||
-            (notification.flags and Notification.FLAG_ONGOING_EVENT != 0 && notification.group.orEmpty().contains("navigation", ignoreCase = true))
-        if (!navigation) return
         val extras = notification.extras
-        runCatching { MapsExtras.dump(extras) }.getOrNull()?.let { (dump, key) -> NavBridge.extras(dump, key) }
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0 && title.isNullOrBlank() && text.isNullOrBlank()) return
+        val ongoing = notification.flags and Notification.FLAG_ONGOING_EVENT != 0
+        val navigation = notification.category == Notification.CATEGORY_NAVIGATION ||
+            (ongoing && (
+                notification.group.orEmpty().contains("navigation", ignoreCase = true) ||
+                notification.channelId.orEmpty().contains("navigation", ignoreCase = true)
+            ))
+        if (!navigation) {
+            if (ongoing) {
+                val info = "${notification.category}|${notification.channelId}|${notification.group}"
+                if (info != lastIgnoredKey) {
+                    lastIgnoredKey = info
+                    NavBridge.log("Maps ongoing ignored (cat=${notification.category}, ch=${notification.channelId}, grp=${notification.group})")
+                }
+            }
+            return
+        }
+        runCatching { MapsExtras.dump(extras) }.getOrNull()?.let { (dump, key) -> NavBridge.extras(dump, key) }
         val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         val short = extras.getCharSequence("android.shortCriticalText")?.toString()
         val progressMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0).takeIf { it > 0 }
@@ -288,7 +304,7 @@ class MapsNavigationListener : NotificationListenerService() {
         val cue = MapsNavigationParser.parse(title, text, subText, short, progress, progressMax)
         val raw = listOfNotNull(title, text, subText).joinToString(" | ") +
             (progressMax?.let { " | ${progress ?: 0}/$it m" } ?: "") + (short?.let { " | short '$it'" } ?: "")
-        activeKey = sbn.key
+        if (cue != null) activeKey = sbn.key
         NavBridge.update(cue, raw)
     }
 

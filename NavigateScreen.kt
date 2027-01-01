@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.SystemClock
+import android.provider.Settings
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -42,9 +44,24 @@ import java.util.Locale
  */
 class NavigateScreen(private val host: Host) : Screen {
     private val ctx = host.context
+    private val uiState = androidx.compose.runtime.mutableStateOf(NavigateUiState())
+    private var composeEndedLongRoute = false
+    private val composeView = androidx.compose.ui.platform.ComposeView(ctx).apply {
+        layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
+        setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        setContent {
+            RutaTheme(
+                connected = RutaThemeState.connected,
+                brand = RutaThemeState.brand,
+                themeMode = RutaThemeState.mode
+            ) {
+                NavigateScreenUi(uiState.value, navigateCallbacks())
+            }
+        }
+    }
     private val bar = TopAppBar(ctx, large = true).apply { title = "Navigate" }
     private val scaffold = Scaffold(ctx, bar)
-    override val view: View = scaffold
+    override val view: View = composeView
 
     /** What the status dot claims about the scooter display (labels ≤ 2 words; [spoken] is the long form). */
     private enum class Mirror(val label: String, val tone: Tone, val spoken: String) {
@@ -64,6 +81,15 @@ class NavigateScreen(private val host: Host) : Screen {
     private val dotShape = RoundedShapeDrawable(Theme.outline, ctx.dpf(Shapes.FULL))
     private val dot = View(ctx).apply { background = dotShape }
     private val statusLabel = ctx.singleLine("", Typography.labelLarge, Theme.onSurfaceVariant)
+    private val thenIcon = IconView(ctx, "navigation", filled = true, tint = Theme.onSurface, iconSizeDp = Icons.SMALL)
+    private val thenPill = ctx.row().apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = RoundedShapeDrawable(Theme.surfaceContainerHigh, ctx.dpf(Shapes.CHIP))
+        setPadding(ctx.dp(10), ctx.dp(4), ctx.dp(10), ctx.dp(4))
+        addView(ctx.singleLine("Then", Typography.labelMedium, Theme.onSurfaceVariant))
+        addView(thenIcon, LinearLayout.LayoutParams(ctx.dp(Icons.SMALL), ctx.dp(Icons.SMALL)).apply { marginStart = ctx.dp(4) })
+        visibility = View.GONE
+    }
     private val statusRow = ctx.row()
 
     private val turnTile = FrameLayout(ctx)
@@ -71,8 +97,11 @@ class NavigateScreen(private val host: Host) : Screen {
     private val turnIcon = IconView(ctx, "navigation", filled = true, tint = Theme.onSurface, iconSizeDp = 56)
     private val distance = ctx.singleLine("", Typography.displayMedium.withWeight(500), Theme.onSurface).tabular()
     private val distanceUnit = ctx.singleLine("", Typography.titleLarge.withWeight(400), Theme.onSurfaceVariant)
-    // One line, cut like the scooter display cuts it (RoadNames.TFT_CHARS, then "…").
-    private val road = ctx.singleLine("", Typography.titleLarge, Theme.onSurface)
+    // Up to two lines on the phone preview; the abbreviated TFT string is shown in explainHero().
+    private val road = ctx.textView("", Typography.titleLarge, Theme.onSurface).apply {
+        maxLines = 2
+        ellipsize = TextUtils.TruncateAt.END
+    }
     private val arrival = Fact("schedule", "Arrival")
     private val timeLeft = Fact("timer", "Time left")
     private val kmLeft = Fact("route", "Distance left")
@@ -80,6 +109,7 @@ class NavigateScreen(private val host: Host) : Screen {
 
     // Idle: the same layout, ghosted (cookie glyph, placeholder distance/road/facts) under "Start in Maps".
     private val cookie = CookieDrawable(Theme.secondaryContainer)
+    private val idleTitle = ctx.singleLine("Start in Maps", Typography.titleMedium, Theme.onSurface)
     private val idle = ctx.column()
 
     // ------------------------------------------------------------------ setup + switch
@@ -104,6 +134,8 @@ class NavigateScreen(private val host: Host) : Screen {
     private val setupAction = bar.addAction("info", "Scooter display setup") { showSetup() }
     private var setupDone = DisplaySetup.isDone(ctx)
     private var setupSheet: BottomSheet? = null
+    private val troubleshootRow = ListItem(ctx, "Directions not showing?", "Quick checks", "info", IconView(ctx, "chevron_right")) { showTroubleshoot() }
+    private var troubleshootSheet: BottomSheet? = null
     /** Capabilities the display rows were last bound for. */
     private var shownCaps: Capabilities? = null
 
@@ -130,9 +162,11 @@ class NavigateScreen(private val host: Host) : Screen {
     private var linkShown: LinkPhase? = null
     private var locationShown: PermissionState? = null
     private var fullRoad: String? = null
+    private var tftRoad: String? = null
     /** Spoken road (Maps' full name, not the TFT hint) and second maneuver, for TalkBack and the sheet. */
     private var spokenRoad = ""
     private var thenTurn: Int? = null
+    private var routeStartedAt = 0L
     private var pulse: ObjectAnimator? = null
     private val turnPop = Spring(1f, Motion.STIFFNESS, 0.6f, 0.001f) { s -> turnTile.scaleX = s; turnTile.scaleY = s }
     /** 1 = the turn tile wears primaryContainer (directions are on the scooter), 0 = neutral preview. */
@@ -160,6 +194,7 @@ class NavigateScreen(private val host: Host) : Screen {
         setup.addView(scooterRow)
         setup.addView(displayRow)
         setup.addView(setupRow)
+        setup.addView(troubleshootRow)
         scaffold.page.add(setup, Spacing.SECTION)
         bindSetupDone()
 
@@ -174,11 +209,13 @@ class NavigateScreen(private val host: Host) : Screen {
         hero.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         hero.onClick { explainHero() }
 
-        // Status: dot + one or two words.
+        // Status: dot + one or two words + optional "Then" next-turn pill.
         statusRow.minimumHeight = ctx.dp(24)
+        statusRow.gravity = Gravity.CENTER_VERTICAL
         dot.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         statusRow.addView(dot, LinearLayout.LayoutParams(ctx.dp(8), ctx.dp(8)))
-        statusRow.addView(statusLabel, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dp(Spacing.S) })
+        statusRow.addView(statusLabel, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = ctx.dp(Spacing.S) })
+        statusRow.addView(thenPill, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dp(Spacing.S) })
 
         // Turn tile + distance + road, like the cluster.
         turnTile.background = tileShape
@@ -224,8 +261,7 @@ class NavigateScreen(private val host: Host) : Screen {
 
     /** Idle = the route layout ghosted: what will appear, before it appears. Same geometry, so no jump on start. */
     private fun buildIdle() {
-        val title = ctx.singleLine("Start in Maps", Typography.titleMedium, Theme.onSurface)
-        val head = ctx.row().apply { minimumHeight = ctx.dp(24); addView(title, LinearLayout.LayoutParams(WRAP, WRAP)) }
+        val head = ctx.row().apply { minimumHeight = ctx.dp(24); addView(idleTitle, LinearLayout.LayoutParams(WRAP, WRAP)) }
 
         val badge = FrameLayout(ctx).apply {
             background = cookie
@@ -296,6 +332,8 @@ class NavigateScreen(private val host: Host) : Screen {
         onHide()
         setupSheet?.dismiss()
         setupSheet = null
+        troubleshootSheet?.dismiss()
+        troubleshootSheet = null
         turnPop.cancel()
         tileLive.cancel()
         rangeChip.cancel()
@@ -317,7 +355,7 @@ class NavigateScreen(private val host: Host) : Screen {
         bindSetup(link)
         bindDisplayCaps()
 
-        hero.contentDescription = if (frame == null) "No route. Start navigation in Google Maps."
+        val desc = if (frame == null) "No route. Start navigation in Google Maps."
         else buildString {
             append(Icons.turnDescription(frame.turn)).append(", ")
             append(distance.text).append(' ').append(distanceUnit.text)
@@ -326,6 +364,74 @@ class NavigateScreen(private val host: Host) : Screen {
             append(". ").append(arrival.spoken).append(", ").append(timeLeft.spoken).append(", ").append(kmLeft.spoken)
             append(". ").append(mirror.spoken)
         }
+        hero.contentDescription = desc
+        syncComposeState(frame, mirror, link, desc)
+    }
+
+    private fun navigateCallbacks() = NavigateCallbacks(
+        onExplainHero = { explainHero() },
+        onExplainRange = { explainRange() },
+        onOpenMaps = { openMaps() },
+        onToggleDirections = { on ->
+            host.setEnabled(Feature.DIRECTIONS, on)
+            render(System.currentTimeMillis())
+        },
+        onRequestAccess = { request(AppPermission.NOTIFICATION_ACCESS) },
+        onRequestLocation = { request(AppPermission.LOCATION) },
+        onConnect = { connect() },
+        onShowSetup = { showSetup() },
+        onShowTroubleshoot = { showTroubleshoot() }
+    )
+
+    private fun syncComposeState(frame: NavFrame?, mirror: Mirror, link: LinkStatus, heroDesc: String) {
+        val access = host.permission(AppPermission.NOTIFICATION_ACCESS)
+        val accessOk = access == PermissionState.GRANTED || access == PermissionState.NOT_NEEDED || NavBridge.listenerConnected
+        val location = host.permission(AppPermission.LOCATION)
+        val fine = ctx.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val locationOk = fine || location == PermissionState.GRANTED || location == PermissionState.NOT_NEEDED
+        val directionsOn = host.isEnabled(Feature.DIRECTIONS)
+        val allReady = accessOk && locationOk && link.phase == LinkPhase.READY && directionsOn
+        val setupNeeded = host.caps.displaySetupSteps.isNotEmpty()
+
+        val arrivalParts = arrival.display.split(' ', limit = 2)
+        val timeParts = timeLeft.display.split(' ', limit = 2)
+        val kmParts = kmLeft.display.split(' ', limit = 2)
+
+        uiState.value = NavigateUiState(
+            hasRoute = frame != null,
+            endedLongRoute = composeEndedLongRoute,
+            turn = frame?.turn,
+            thenTurn = thenTurn,
+            distanceText = distance.text.toString(),
+            distanceUnit = distanceUnit.text.toString(),
+            road = spokenRoad,
+            arrivalText = arrivalParts.getOrElse(0) { "—" },
+            arrivalUnit = arrivalParts.getOrNull(1),
+            timeLeftText = timeParts.getOrElse(0) { "—" },
+            timeLeftUnit = timeParts.getOrNull(1),
+            kmLeftText = kmParts.getOrElse(0) { "—" },
+            kmLeftUnit = kmParts.getOrNull(1),
+            statusLabel = mirror.label,
+            statusTone = mirror.tone,
+            isLive = frame != null && mirror == Mirror.LIVE,
+            isTileVivid = mirror == Mirror.LIVE || mirror == Mirror.SENDING || mirror == Mirror.TEST,
+            isErrorStatus = mirror == Mirror.REJECTED,
+            heroContentDesc = heroDesc,
+            rangeVerdict = rangeShown,
+            showAccessRow = !accessOk,
+            accessButtonLabel = if (access == PermissionState.BLOCKED) "Settings" else "Allow",
+            showLocationRow = !locationOk,
+            locationSupporting = if (location == PermissionState.PARTIAL) "Approximate" else "Needed",
+            locationButtonLabel = if (location == PermissionState.BLOCKED) "Settings" else "Allow",
+            showScooterRow = link.phase != LinkPhase.READY,
+            scooterConnecting = link.phase == LinkPhase.CONNECTING,
+            showDisplaySwitch = host.caps.nav != null,
+            directionsEnabled = directionsOn,
+            showSetupRow = setupNeeded && !setupDone,
+            showSetupTopAction = setupNeeded && setupDone,
+            showTroubleshootRow = frame == null,
+            troubleshootSupporting = if (allReady) null else "Quick checks"
+        )
     }
 
     // ------------------------------------------------------------------ hero binding
@@ -341,7 +447,18 @@ class NavigateScreen(private val host: Host) : Screen {
         // The hero speaks for both (one TalkBack stop); fadeThrough resets the incoming view to AUTO.
         incoming.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         outgoing.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        if (!route) { lastTurn = null; fullRoad = null; spokenRoad = ""; thenTurn = null; rangeLevel = null; setPulse(false) }
+        troubleshootRow.visible(!route)
+        if (route) {
+            routeStartedAt = SystemClock.elapsedRealtime()
+            composeEndedLongRoute = false
+            idleTitle.show("Start in Maps")
+        } else {
+            val endedLongRoute = routeStartedAt > 0L && SystemClock.elapsedRealtime() - routeStartedAt >= 60_000L
+            composeEndedLongRoute = endedLongRoute
+            routeStartedAt = 0L
+            idleTitle.show(if (endedLongRoute) "Route ended · Start in Maps" else "Start in Maps")
+            lastTurn = null; fullRoad = null; tftRoad = null; spokenRoad = ""; thenTurn = null; rangeLevel = null; thenPill.visibility = View.GONE; setPulse(false)
+        }
     }
 
     private fun bindFrame(frame: NavFrame, testing: Boolean, preview: NavPreview) {
@@ -360,13 +477,15 @@ class NavigateScreen(private val host: Host) : Screen {
         // Mirror the display: its road width (Vida: TFT_CHARS), then "…"; nothing when the frame has no road
         // (the turn is already in the glyph and the spoken text). The full name is in the explain sheet.
         val roadText = frame.roadText.trim()
-        road.show(CapsUi.previewRoad(host.caps, roadText))
-        road.tint(Theme.onSurface)
-        // The frame's road may be a "Then …" hint; the sheet and TalkBack get Maps' road and the second turn.
         val cueRoad = preview.road?.trim()?.takeIf { !testing }
+        tftRoad = CapsUi.previewRoad(host.caps, roadText).takeIf { it.isNotEmpty() }
         spokenRoad = cueRoad ?: roadText
+        road.show(spokenRoad)
+        road.tint(Theme.onSurface)
         // A display that shows no second turn ([NavLimits.sendsNextTurn] false) gets no "Then" here either.
         thenTurn = preview.thenTurn?.takeIf { !testing && host.caps.nav?.sendsNextTurn != false }
+        thenPill.visible(thenTurn != null)
+        thenTurn?.let { thenIcon.setTurn(it) }
         fullRoad = spokenRoad.takeIf { it.isNotEmpty() } ?: preview.instruction?.takeIf { !testing && it.isNotBlank() }
 
         // Maps leaves some values out; a frame from elsewhere (test, demo) carries all of them.
@@ -456,6 +575,7 @@ class NavigateScreen(private val host: Host) : Screen {
             val rows = ArrayList<Pair<String, String>>()
             rows += "Scooter display" to mirror.label
             fullRoad?.let { rows += "Road" to it }
+            tftRoad?.takeIf { it != fullRoad }?.let { rows += "On scooter" to it }
             thenTurn?.let { rows += "Then" to Icons.turnDescription(it) }
             rows += arrival.what to arrival.display
             rows += timeLeft.what to timeLeft.display
@@ -609,6 +729,8 @@ class NavigateScreen(private val host: Host) : Screen {
             }
         }
         displayRow.checked = host.isEnabled(Feature.DIRECTIONS)
+        val allReady = accessOk && locationOk && link.phase == LinkPhase.READY && displayRow.checked
+        troubleshootRow.setSupporting(if (allReady) null else "Quick checks")
     }
 
     /**
@@ -648,6 +770,128 @@ class NavigateScreen(private val host: Host) : Screen {
         setupDone = true
         DisplaySetup.markDone(ctx)
         bindSetupDone()
+        render(System.currentTimeMillis())
+    }
+
+    private fun showTroubleshoot() {
+        troubleshootSheet?.takeIf { it.isShowing }?.let { return }
+        val access = host.permission(AppPermission.NOTIFICATION_ACCESS)
+        val accessOk = access == PermissionState.GRANTED || access == PermissionState.NOT_NEEDED || NavBridge.listenerConnected
+        val accessAction = if (accessOk) null else ctx.tonalButton(if (access == PermissionState.BLOCKED) "App info" else "Allow") {
+            troubleshootSheet?.dismiss()
+            if (access == PermissionState.BLOCKED) host.openAppSettings() else host.requestPermission(AppPermission.NOTIFICATION_ACCESS)
+        }
+        val accessCheck = ListItem(
+            ctx,
+            "Notification access",
+            if (accessOk) "Enabled" else "Off — if greyed out, open App info ⋮ Allow restricted settings",
+            if (accessOk) "check_circle" else "notifications",
+            accessAction
+        ) {
+            if (!accessOk) {
+                troubleshootSheet?.dismiss()
+                if (access == PermissionState.BLOCKED) host.openAppSettings() else host.requestPermission(AppPermission.NOTIFICATION_ACCESS)
+            }
+        }
+
+        val mapsButton = ctx.tonalButton("Settings") {
+            troubleshootSheet?.dismiss()
+            openMapsNotifications()
+        }
+        val mapsCheck = ListItem(
+            ctx,
+            "Google Maps notifications",
+            "Must be On and not silenced",
+            "map",
+            mapsButton
+        ) {
+            troubleshootSheet?.dismiss()
+            openMapsNotifications()
+        }
+
+        val directionsOn = host.isEnabled(Feature.DIRECTIONS)
+        val connected = host.link.phase == LinkPhase.READY
+        val scooterSupporting = when {
+            !directionsOn -> "Off in Ruta"
+            !connected -> "Scooter offline — Navigation widget must be on"
+            else -> "On — Navigation widget must be on"
+        }
+        val scooterAction: View? = when {
+            !directionsOn -> ctx.tonalButton("Turn on") {
+                host.setEnabled(Feature.DIRECTIONS, true)
+                render(System.currentTimeMillis())
+                troubleshootSheet?.dismiss()
+            }
+            host.caps.displaySetupSteps.isNotEmpty() -> ctx.tonalButton("Setup") {
+                troubleshootSheet?.dismiss()
+                showSetup()
+            }
+            else -> null
+        }
+        val scooterCheck = ListItem(
+            ctx,
+            "Scooter display",
+            scooterSupporting,
+            if (directionsOn && connected) "check_circle" else "electric_moped",
+            scooterAction
+        )
+
+        val diagCheck = ListItem(
+            ctx,
+            "Diagnostics log",
+            "Check live Maps notifications and events",
+            "bug_report",
+            IconView(ctx, "chevron_right")
+        ) {
+            troubleshootSheet?.dismiss()
+            host.selectTab(Destination.MORE)
+        }
+
+        val list = ListGroup(ctx).apply {
+            addView(accessCheck)
+            addView(mapsCheck)
+            addView(scooterCheck)
+            if (connected) {
+                addView(ListItem(
+                    ctx,
+                    "Send test turn",
+                    "Preview a sample turn on the scooter display",
+                    "electric_moped",
+                    ctx.tonalButton("Test") {
+                        troubleshootSheet?.dismiss()
+                        host.startDisplayTest()
+                    }
+                ) {
+                    troubleshootSheet?.dismiss()
+                    host.startDisplayTest()
+                })
+            }
+            addView(diagCheck)
+        }
+        val done = ActionButton(ctx, "Done", ButtonVariant.TONAL, size = ButtonSize.MEDIUM) {
+            troubleshootSheet?.dismiss()
+            troubleshootSheet = null
+        }
+        val content = ctx.column().apply {
+            addView(list, ctx.params())
+            addView(done, ctx.params(Spacing.XL))
+        }
+        troubleshootSheet = host.showSheet(content, "Quick checks")?.apply {
+            onDismiss = { if (troubleshootSheet === this) troubleshootSheet = null }
+        }
+    }
+
+    private fun openMapsNotifications() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, MapsNavigationListener.MAPS)
+        }
+        val opened = try {
+            host.activity.startActivity(intent)
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+        if (!opened) host.openAppSettings()
     }
 
     // ------------------------------------------------------------------ actions

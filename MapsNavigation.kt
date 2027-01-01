@@ -198,8 +198,10 @@ object MapsNavigationParser {
     }
 
     /** First "for/in/after/within <distance>" phrase anywhere in [value], in metres. */
-    fun phraseDistance(value: String): Int? =
-        PHRASE_DISTANCE.find(normalise(value) ?: return null)?.groupValues?.get(1)?.let(::distanceMeters)
+    fun phraseDistance(value: String): Int? {
+        val text = normalise(value) ?: return null
+        return PHRASE_DISTANCE.find(text)?.groupValues?.get(1)?.let(::distanceMeters)
+    }
 
     fun arrival(value: String?): Pair<Int, Int>? {
         val match = ARRIVAL.find(normalise(value) ?: return null) ?: return null

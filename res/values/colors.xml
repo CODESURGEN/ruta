@@ -5,6 +5,9 @@
     <color name="ruta_lime">#FFB7F36B</color>
     <color name="ruta_ink">#FF0E1A12</color>
     <color name="ic_launcher_background">#FF0E1A12</color>
+    <color name="ic_launcher_bg_cobalt">#FF0A1929</color>
+    <color name="ic_launcher_bg_amber">#FF231508</color>
+    <color name="ic_launcher_bg_mono">#FF121312</color>
 
     <!-- Window/theme roles (dark scheme). The UI paints its own Material You colours in code (Theme.kt);
          these only cover what the framework draws before the first frame: window background, splash

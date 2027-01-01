@@ -564,3 +564,20 @@ Rules:
   the permission check and the in-app snackbar apply. Wording lives in `AlertText` (Range.kt, host-tested).
 - **Parked spot.** Shown only while the scooter is not connected and not riding, and only with "Remember where I
   park" on. Never log coordinates or place names.
+
+
+---
+
+## Jetpack Compose Primitives (`ComposeTheme.kt`, `ComposePrimitives.kt`)
+
+### Spacing & Shape Tokens
+- **Grid (`RutaSpacing`):** `screenMargin = 16.dp`, `cardPadding = 20.dp`, `cardGap = 12.dp`, `sectionGap = 28.dp`, `tileGap = 12.dp`, `minRowHeight = 56.dp`, `minTouchTarget = 48.dp`.
+- **Radius (`RutaRadius`):** `hero = 32.dp`, `card = 24.dp`, `tile = 20.dp`, `chip = 10.dp`, `sheet = 28.dp`, `navBar = 28.dp`, `thumbnail = 16.dp`, buttons pill (`50%`).
+
+### Core Composables
+- `RutaTheme(connected, brand, themeMode)`: resolves `BrandThemeRegistry` + Android 12+ dynamic neutral roles, animates colour transitions over 220 ms (or `snap()` when `Motion.enabled()` is false), and synchronizes legacy `Theme.applyPalette` for Canvas charts (`LineChart`, `BarChart`).
+- `RutaBrandMark(size)`: scalloped fixed lime (`#B7F36B`) cookie badge with `#0E1A12` moped glyph.
+- `BrandLogoBadge(spec, size)`: 40 dp circular tonal monogram badge used exclusively in **More › My scooters**.
+- `RutaCard`, `RutaMetricTile`, `RutaChip`, `RutaDemoChip`: tonal surfaces with 1 dp `outlineVariant` borders, 0.97 press scale, and tabular numerals.
+- `RutaPrimaryButton`, `RutaTonalButton`, `RutaOutlinedButton`, `RutaTextButton`: pill buttons with `>= 48.dp` touch target (`56.dp` primary) and `CONFIRM` haptics.
+- `RutaListGroup`, `RutaListRow`, `RutaSwitchRow`, `RutaSegmentedControl`, `RutaExplainSheet`: grouped list containers with 56 dp minimum row height and `CLOCK_TICK` haptics.

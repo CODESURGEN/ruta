@@ -1,0 +1,25 @@
+name: Attach Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to attach dist/ruta-1.1.0.apk to
+        required: true
+        default: v1.1.0-fork.1
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Upload APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${{ inputs.tag }}" dist/ruta-1.1.0.apk --clobber

@@ -1,6 +1,8 @@
 package dev.codesurgen.ruta
 
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -12,10 +14,12 @@ import android.text.TextWatcher
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import kotlinx.coroutines.Dispatchers
@@ -68,11 +72,42 @@ class MoreScreen(private val host: Host) : Screen {
         )
     }
 
+    private enum class IconVariant(
+        val label: String,
+        val subtitle: String,
+        val alias: String,
+        val bgColor: Int,
+        val foreground: String
+    ) {
+        LIME("Ruta Lime", "Scalloped lime badge · Moped", "dev.codesurgen.ruta.LauncherLime", 0xFF0E1A12.toInt(), "ic_launcher_foreground"),
+        COBALT("Electric Cobalt", "Cobalt ring · Moped", "dev.codesurgen.ruta.LauncherCobalt", 0xFF0A1929.toInt(), "ic_launcher_cobalt_foreground"),
+        AMBER("Sunset Amber", "Warm gold squircle · Two-wheeler", "dev.codesurgen.ruta.LauncherAmber", 0xFF231508.toInt(), "ic_launcher_amber_foreground"),
+        MONO("Stealth Mono", "Charcoal scalloped · Nav arrow", "dev.codesurgen.ruta.LauncherMono", 0xFF121312.toInt(), "ic_launcher_mono_foreground")
+    }
+
     private val ctx = host.context
     private val scope = Ui.scope()
+    private val uiState = androidx.compose.runtime.mutableStateOf(MoreUiState())
+    private val composeView = androidx.compose.ui.platform.ComposeView(ctx).apply {
+        layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
+        setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        setContent {
+            RutaTheme(
+                connected = RutaThemeState.connected,
+                brand = RutaThemeState.brand,
+                themeMode = RutaThemeState.mode
+            ) {
+                MoreScreenUi(uiState.value, moreCallbacks())
+            }
+        }
+    }
+    private val rootFrame = FrameLayout(ctx).apply {
+        layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
+        addView(composeView)
+    }
     private val bar = TopAppBar(ctx, large = true).apply { title = "More" }
     private val main = Scaffold(ctx, bar)
-    override val view: View = main
+    override val view: View = rootFrame
 
     private var shown = false
     private var entered = false
@@ -85,6 +120,7 @@ class MoreScreen(private val host: Host) : Screen {
     private val scooterGroup = ListGroup(ctx)
     private val scooterRows = LinkedHashMap<String, ScooterRow>()
     private val addRow = ListItem(ctx, "Add scooter", null, "add", IconView(ctx, "chevron_right")) { addScooter() }
+    private val transferRow = ListItem(ctx, "Export or import", "Transfer connection JSON", "share", IconView(ctx, "chevron_right")) { openTransferSheet() }
     private var activeMac: String? = null
     private val scootersChanged: () -> Unit = { Ui.post { if (!disposed) reloadScooters() } } // after the host reloaded its list
     /** Demo mode started, switched or ended (main thread): Diagnostics' switch follows it. */
@@ -138,6 +174,9 @@ class MoreScreen(private val host: Host) : Screen {
     }.apply { tooltipText = "Sets the iQube display clock from this phone when the scooter needs it to keep sending data" }
 
     private val permissionRows = AppPermission.entries.map { PermissionRow(it) }
+    private val permissionsChevron = IconView(ctx, "expand_more", description = "Show permissions")
+    private val permissionsSummary = ListItem(ctx, "All permissions", "Granted", "shield", permissionsChevron) { togglePermissions() }
+    private var permissionsExpanded = false
     private var permissionsAt = 0L
 
     // ------------------------------------------------------------------ about
@@ -146,18 +185,27 @@ class MoreScreen(private val host: Host) : Screen {
     /** One non-affiliation line per shown or saved brand; follows Experimental and the saved list (renderAbout). */
     private val notAffiliatedText = ctx.textView("", Typography.bodySmall, Theme.onSurfaceVariant)
 
+    private val iconRow = ListItem(ctx, "App icon", currentIconVariant().label, "electric_moped", IconView(ctx, "chevron_right")) { openIconPicker() }.apply {
+        tooltipText = "Choose a launcher icon style"
+    }
+
     init {
         val page = main.page
 
         addSection("Scooters", first = true)
         addRow.tooltipText = "Add another scooter"
+        transferRow.tooltipText = "Move your scooter connection and PIN to another phone"
         scooterGroup.addView(addRow)
+        scooterGroup.addView(transferRow)
         page.add(scooterGroup, 0)
 
         addSection("Features")
         val features = ListGroup(ctx)
         featureRows.values.forEach { features.addView(it) }
         page.add(features, 0)
+
+        addSection("Appearance")
+        page.add(ListGroup(ctx).apply { addView(iconRow) }, 0)
 
         addSection("Alerts")
         val alerts = ListGroup(ctx)
@@ -171,6 +219,7 @@ class MoreScreen(private val host: Host) : Screen {
 
         addSection("Permissions")
         val permissions = ListGroup(ctx)
+        permissions.addView(permissionsSummary)
         permissionRows.forEach { permissions.addView(it.item) }
         page.add(permissions, 0)
 
@@ -257,7 +306,388 @@ class MoreScreen(private val host: Host) : Screen {
         renderHandlebar()
         renderAlerts(force = false)
         renderAbout()
+        syncComposeState()
         if (diagnosticsOpen) diagnostics?.render(now, force = false)
+    }
+
+    private fun moreCallbacks() = MoreCallbacks(
+        onScooterClick = { scooter ->
+            if (linked(scooter.mac) || !usable(scooter)) openOptions(scooter) else connectTo(scooter)
+        },
+        onAddScooter = { addScooter() },
+        onTransferScooter = { openTransferSheet() },
+        onToggleFeature = { feature, on ->
+            host.setEnabled(feature, on)
+            syncComposeState()
+        },
+        onOpenIconPicker = { openIconPicker() },
+        onSelectThemeMode = { idx ->
+            val mode = ThemeMode.entries.getOrElse(idx) { ThemeMode.DARK }
+            host.setThemeMode(mode)
+            syncComposeState()
+        },
+        onAllowAlerts = { allowAlerts() },
+        onToggleAlert = { kind, on ->
+            Alerts.setEnabled(ctx, kind, on)
+            if (kind == AlertKind.PARKING && !on) Parking.forget(ctx)
+            renderAlerts(force = true)
+            syncComposeState()
+        },
+        onSelectChargeTarget = { idx ->
+            setTarget(idx)
+            syncComposeState()
+        },
+        onTogglePermissions = {
+            permissionsExpanded = !permissionsExpanded
+            renderPermissionsVisibility()
+            syncComposeState()
+        },
+        onRequestPermission = { perm ->
+            if (host.permission(perm) == PermissionState.BLOCKED) host.openAppSettings()
+            else host.requestPermission(perm)
+        },
+        onToggleExperimental = { on ->
+            host.setExperimental(on)
+            syncComposeState()
+        },
+        onToggleIqubeClock = { on ->
+            host.setIqubeClock(on)
+            syncComposeState()
+        },
+        onExportCsv = { exportCsv() },
+        onOpenDiagnostics = { openDiagnostics() },
+        onOpenSource = { openSource() },
+        onOpenLicences = { openLicences() },
+        onOpenSos = { openSosSheet() },
+        onTriggerSos = { host.triggerSos() },
+        onToggleCrashDetection = { on ->
+            val cur = SafetyStore.loadSos(ctx)
+            SafetyStore.saveSos(ctx, cur.copy(crashDetectionEnabled = on))
+            syncComposeState()
+        },
+        onToggleTheftWatch = { on ->
+            SafetyStore.setTheftWatchEnabled(ctx, on)
+            syncComposeState()
+        },
+        onOpenOfficialApp = { host.openOfficialApp() },
+        onOpenGeofences = { openGeofencesSheet() },
+        onOpenServiceReminders = { openServiceRemindersSheet() },
+        onOpenSavings = { openSavingsSheet() }
+    )
+
+    private fun syncComposeState() {
+        val list = runCatching { host.savedScooters }.getOrElse { emptyList() }
+        val active = runCatching { host.activeScooter?.mac }.getOrNull()
+        val link = host.link
+        val scooterItems = list.map { scooter ->
+            val isActive = active?.equals(scooter.mac, ignoreCase = true) == true
+            val mine = link.address?.equals(scooter.mac, ignoreCase = true) == true
+            val phase = if (mine) link.phase else LinkPhase.IDLE
+            val isUsable = usable(scooter)
+            val ble = scooter.bleName.ifBlank { CapsUi.unnamed(scooter.brand) }
+            val name = if (scooter.brand == Brand.HERO_VIDA) ble else "${scooter.brand.displayName} · $ble"
+            val sub = when {
+                !isUsable -> "$name · ${CapsUi.DISABLED_NOTE}"
+                phase == LinkPhase.READY -> "$name · Connected"
+                phase == LinkPhase.CONNECTING -> "$name · Connecting"
+                else -> name
+            }
+            ScooterRowUi(
+                scooter = scooter,
+                title = scooter.nickname.ifBlank { PairingRules.DEFAULT_NICKNAME },
+                subtitle = sub,
+                brandSpec = BrandThemeRegistry.of(scooter.brand.id),
+                isActive = isActive && isUsable,
+                isConnected = phase == LinkPhase.READY && isUsable,
+                isConnecting = phase == LinkPhase.CONNECTING && isUsable,
+                usable = isUsable
+            )
+        }
+
+        val caps = host.caps
+        val featureItems = Feature.entries.map { feature ->
+            MoreFeatureUi(
+                feature = feature,
+                label = feature.label,
+                icon = feature.icon,
+                checked = host.isEnabled(feature),
+                visible = CapsUi.supports(caps, feature),
+                subtitle = if (feature == Feature.HANDLEBAR) handlebarText else null
+            )
+        }
+
+        val range = Alerts.enabled(ctx, AlertKind.RANGE)
+        val charge = Alerts.enabled(ctx, AlertKind.CHARGE_TARGET)
+        val stopped = Alerts.enabled(ctx, AlertKind.CHARGE_STOPPED)
+        val parking = Alerts.enabled(ctx, AlertKind.PARKING)
+        val messages = Alerts.enabled(ctx, AlertKind.MESSAGE_SENDER)
+        val target = Alerts.chargeTarget(ctx)
+        val demo = host.demoActive
+
+        val permItems = AppPermission.entries.map { perm ->
+            val st = host.permission(perm)
+            val missing = st != PermissionState.GRANTED && st != PermissionState.NOT_NEEDED
+            val sup = when (st) {
+                PermissionState.GRANTED -> "Granted"
+                PermissionState.NOT_NEEDED -> "Not needed"
+                PermissionState.PARTIAL -> "Approximate"
+                PermissionState.BLOCKED -> "Blocked"
+                PermissionState.DENIED -> "Needed"
+            }
+            val btn = if (!missing) null else if (st == PermissionState.BLOCKED) "Settings" else "Allow"
+            MorePermissionUi(
+                permission = perm,
+                title = perm.label,
+                icon = perm.icon,
+                supporting = sup,
+                isError = missing,
+                actionLabel = btn
+            )
+        }
+
+        val brands = list.map { it.brand }
+        val ver = host.versionName.ifEmpty { FALLBACK_VERSION }
+        val sos = SafetyStore.loadSos(ctx)
+        val zones = SafetyStore.loadZones(ctx)
+        val activeZones = zones.count { it.enabled }
+        val reminders = SafetyStore.loadReminders(ctx)
+        val odo = host.currentOdometerKm ?: 0.0
+        val dueCount = reminders.count { it.isDue(odo) }
+        val savings = SafetyStore.loadSavings(ctx)
+
+        uiState.value = MoreUiState(
+            scooters = scooterItems,
+            features = featureItems,
+            iconVariantLabel = currentIconVariant().label,
+            themeModeIndex = host.themeMode.ordinal,
+            showAlertAccessRow = !demo && (range || charge || stopped) && alertAccess != AlertAccess.ON,
+            alertAccessButton = if (alertAccess == AlertAccess.ASK && !notificationsBlocked) "Allow" else "Settings",
+            rangeAlert = range,
+            chargeAlert = charge,
+            stoppedAlert = stopped,
+            stoppedAlertSubtitle = if (target >= 100) "Before full" else "Before $target %",
+            parkingAlert = parking,
+            messageAlert = messages,
+            showMessageAlert = CapsUi.messageAlerts(caps),
+            chargeTargetIndex = Alerts.TARGETS.indexOf(target).coerceAtLeast(0),
+            chargeTargetEnabled = charge || stopped,
+            permissionsMissingCount = permItems.count { it.actionLabel != null },
+            permissionsExpanded = permissionsExpanded,
+            permissions = permItems,
+            experimentalOn = host.experimentalOn,
+            iqubeClock = host.iqubeClock,
+            versionText = "$ver · ${CapsUi.aboutBrands(host.experimentalOn)}",
+            hasSourceRepo = hasRepository(),
+            sourceLabel = sourceLabel(),
+            notAffiliatedLines = CapsUi.notAffiliated(host.experimentalOn, brands),
+            sosSubtitle = if (sos.contacts.isEmpty()) "Add emergency contacts" else "${sos.contacts.size} contact(s) saved",
+            crashDetectionEnabled = sos.crashDetectionEnabled,
+            theftWatchEnabled = SafetyStore.theftWatchEnabled(ctx),
+            geofenceSubtitle = if (activeZones == 0) "No active zones" else "$activeZones active zone(s)",
+            serviceSubtitle = if (dueCount > 0) "$dueCount service due" else "${reminders.size} reminder(s) active",
+            savingsSubtitle = "₹${Fmt.decimal(savings.electricityRatePerKwh, 1)}/kWh · Petrol ₹${Fmt.decimal(savings.petrolPricePerLitre, 0)}/L"
+        )
+    }
+
+    private fun openSosSheet() {
+        val cur = SafetyStore.loadSos(ctx)
+        fun contactSlot(label: String, initial: String): Pair<LinearLayout, EditText> {
+            val field = textField(initial, "Phone number").apply {
+                inputType = InputType.TYPE_CLASS_PHONE
+            }
+            val pick = ctx.tonalButton("Pick") {
+                host.pickPhoneContact { number -> field.setText(number) }
+            }
+            val row = ctx.row().apply {
+                addView(field, LinearLayout.LayoutParams(0, WRAP, 1f))
+                addView(pick, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dp(Spacing.S) })
+            }
+            val block = ctx.column().apply {
+                addView(ctx.textView(label, Typography.labelLarge, Theme.onSurfaceVariant), ctx.params())
+                addView(row, ctx.params(Spacing.XS))
+            }
+            return block to field
+        }
+
+        val (primaryBlock, primaryField) = contactSlot("Primary contact", cur.contacts.getOrElse(0) { "" })
+        val (secondaryBlock, secondaryField) = contactSlot("Secondary contact", cur.contacts.getOrElse(1) { "" })
+        val (tertiaryBlock, tertiaryField) = contactSlot("Tertiary contact", cur.contacts.getOrElse(2) { "" })
+
+        val msgField = textField(cur.message, "SOS message").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        fun save() {
+            val list = listOf(primaryField, secondaryField, tertiaryField)
+                .map { it.text.toString().trim() }
+                .filter { it.isNotEmpty() }
+            val msg = msgField.text.toString().trim().ifEmpty { "SOS: I need help with my scooter ride." }
+            SafetyStore.saveSos(ctx, cur.copy(contacts = list, message = msg))
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("SOS settings saved")
+        }
+        val content = ctx.column().apply {
+            addView(primaryBlock, ctx.params())
+            addView(secondaryBlock, ctx.params(Spacing.M))
+            addView(tertiaryBlock, ctx.params(Spacing.M))
+            addView(ctx.textView("SOS message", Typography.labelLarge, Theme.onSurfaceVariant), ctx.params(Spacing.M))
+            addView(msgField, ctx.params(Spacing.XS))
+            if (cur.contacts.isNotEmpty()) {
+                addView(ctx.tonalButton("Dial primary contact", "call") {
+                    dismissSheet()
+                    if (!SafetyStore.dialPrimarySos(host.activity)) host.showSnackbar("No dialer available")
+                }, ctx.params(Spacing.M))
+            }
+            addView(buttons(
+                ctx.actionButton("Cancel", ButtonVariant.TEXT) { dismissSheet() },
+                ctx.filledButton("Save") { save() }
+            ), ctx.params(Spacing.L))
+        }
+        present(content, "SOS emergency")
+    }
+
+    private fun openGeofencesSheet() {
+        val zones = SafetyStore.loadZones(ctx).toMutableList()
+        val group = ListGroup(ctx)
+        group.addView(ListItem(ctx, "Set Park Guard (500 m)", "Alert if scooter leaves parked/current spot", "pin_drop") {
+            dismissSheet()
+            host.addParkGuardZone(500)
+            syncComposeState()
+        })
+        zones.forEach { z ->
+            val state = if (z.enabled) "Active · ${z.radiusM} m" else "Paused · ${z.radiusM} m"
+            group.addView(ListItem(ctx, z.name, state, "pin_drop", ctx.actionButton("Remove", ButtonVariant.TEXT) {
+                zones.removeAll { it.id == z.id }
+                SafetyStore.saveZones(ctx, zones)
+                dismissSheet()
+                syncComposeState()
+                openGeofencesSheet()
+            }) {
+                val updated = zones.map { if (it.id == z.id) it.copy(enabled = !it.enabled) else it }
+                SafetyStore.saveZones(ctx, updated)
+                dismissSheet()
+                syncComposeState()
+                openGeofencesSheet()
+            })
+        }
+        val nameField = textField("", "New zone name (e.g. Home)")
+        val radii = GeoFenceMath.RADIUS_OPTIONS_M
+        var selectedRadius = 500
+        val radiusGroup = ButtonGroup(
+            ctx,
+            radii.map { GroupItem(if (it >= 1000) "${it / 1000} km" else "$it m") },
+            selected = radii.indexOf(500).coerceAtLeast(0)
+        ) { idx -> selectedRadius = radii[idx] }
+        val addBtn = ctx.filledButton("Add at current/parked spot") {
+            val spot = Parking.spot(ctx)?.let { it.lat to it.lng }
+            val name = nameField.text.toString().trim().ifEmpty { "Zone ${zones.size + 1}" }
+            if (spot == null) {
+                host.showSnackbar("Park scooter or enable GPS to capture coordinates")
+                return@filledButton
+            }
+            val next = zones + GeoZone(
+                id = "zone_${System.currentTimeMillis()}",
+                name = name,
+                lat = spot.first,
+                lng = spot.second,
+                radiusM = selectedRadius
+            )
+            SafetyStore.saveZones(ctx, next)
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("Added geo-fence: $name")
+        }
+        val content = ctx.column().apply {
+            addView(group, ctx.params())
+            addView(nameField, ctx.params(Spacing.L))
+            addView(radiusGroup, ctx.params(Spacing.M))
+            addView(addBtn, ctx.params(Spacing.L))
+        }
+        present(content, "Geo-fencing")
+    }
+
+    private fun openServiceRemindersSheet() {
+        val list = SafetyStore.loadReminders(ctx).toMutableList()
+        val odo = host.currentOdometerKm ?: 0.0
+        val group = ListGroup(ctx)
+        list.forEach { rem ->
+            val remKm = rem.remainingKm(odo)
+            val status = when {
+                odo <= 0.0 -> "Every ${rem.intervalKm} km"
+                remKm <= 0.0 -> "Due now (${Fmt.decimal(-remKm, 0)} km overdue)"
+                else -> "In ${Fmt.decimal(remKm, 0)} km (at ${Fmt.decimal(rem.nextDueKm(), 0)} km)"
+            }
+            group.addView(ListItem(ctx, rem.title, status, "tune", ctx.tonalButton("Done") {
+                val updated = list.map { if (it.id == rem.id) it.copy(lastDoneOdoKm = odo) else it }
+                SafetyStore.saveReminders(ctx, updated)
+                dismissSheet()
+                syncComposeState()
+                host.showSnackbar("${rem.title} reset at ${Fmt.decimal(odo, 0)} km")
+            }))
+        }
+        val titleField = textField("", "New reminder (e.g. Belt check)")
+        val intervalField = textField("2000", "Interval (km)").apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val addBtn = ctx.filledButton("Add reminder") {
+            val title = titleField.text.toString().trim().ifEmpty { return@filledButton }
+            val interval = intervalField.text.toString().toIntOrNull()?.coerceIn(100, 50_000) ?: 2000
+            val next = list + ServiceReminder("srv_${System.currentTimeMillis()}", title, interval, odo)
+            SafetyStore.saveReminders(ctx, next)
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("Added reminder: $title")
+        }
+        val content = ctx.column().apply {
+            addView(group, ctx.params())
+            addView(titleField, ctx.params(Spacing.L))
+            addView(intervalField, ctx.params(Spacing.S))
+            addView(addBtn, ctx.params(Spacing.L))
+        }
+        present(content, "Service reminders")
+    }
+
+    fun openSavingsSheet() {
+        val cur = SafetyStore.loadSavings(ctx)
+        fun labeledNumber(label: String, initial: String, hintText: String): Pair<LinearLayout, EditText> {
+            val field = textField(initial, hintText).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
+            }
+            val block = ctx.column().apply {
+                addView(ctx.textView(label, Typography.labelLarge, Theme.onSurfaceVariant), ctx.params())
+                addView(field, ctx.params(Spacing.XS))
+            }
+            return block to field
+        }
+
+        val (elecBlock, elecField) = labeledNumber("Electricity rate (₹/kWh)", Fmt.decimal(cur.electricityRatePerKwh, 1), "e.g. 8.0")
+        val (capBlock, capField) = labeledNumber("Battery capacity (kWh)", Fmt.decimal(cur.batteryCapacityKwh, 2), "e.g. 3.94")
+        val (petrolBlock, petrolField) = labeledNumber("Petrol price (₹/L)", Fmt.decimal(cur.petrolPricePerLitre, 1), "e.g. 102.0")
+        val (kmplBlock, kmplField) = labeledNumber("Petrol mileage (km/L)", Fmt.decimal(cur.petrolKmPerLitre, 1), "e.g. 45.0")
+
+        fun save() {
+            val next = SavingsConfig(
+                electricityRatePerKwh = elecField.text.toString().toDoubleOrNull() ?: cur.electricityRatePerKwh,
+                batteryCapacityKwh = capField.text.toString().toDoubleOrNull() ?: cur.batteryCapacityKwh,
+                petrolPricePerLitre = petrolField.text.toString().toDoubleOrNull() ?: cur.petrolPricePerLitre,
+                petrolKmPerLitre = kmplField.text.toString().toDoubleOrNull() ?: cur.petrolKmPerLitre
+            )
+            SafetyStore.saveSavings(ctx, next)
+            dismissSheet()
+            syncComposeState()
+            host.showSnackbar("Savings settings saved")
+        }
+        val content = ctx.column().apply {
+            addView(elecBlock, ctx.params())
+            addView(capBlock, ctx.params(Spacing.M))
+            addView(petrolBlock, ctx.params(Spacing.M))
+            addView(kmplBlock, ctx.params(Spacing.M))
+            addView(buttons(
+                ctx.actionButton("Cancel", ButtonVariant.TEXT) { dismissSheet() },
+                ctx.filledButton("Save") { save() }
+            ), ctx.params(Spacing.L))
+        }
+        present(content, "Electricity & fuel savings")
     }
 
     private fun renderAbout() {
@@ -292,6 +722,7 @@ class MoreScreen(private val host: Host) : Screen {
             }
         } else list.forEach { scooterRows[it.mac]?.bind(it) }
         renderScooters()
+        syncComposeState()
     }
 
     private fun renderScooters() {
@@ -532,11 +963,29 @@ class MoreScreen(private val host: Host) : Screen {
         notificationsBlocked = host.permission(AppPermission.NOTIFICATIONS) == PermissionState.BLOCKED
     }
 
+    private fun togglePermissions() {
+        permissionsExpanded = !permissionsExpanded
+        permissionsSummary.haptic(HapticFeedbackConstants.CLOCK_TICK)
+        renderPermissionsVisibility()
+    }
+
+    private fun renderPermissionsVisibility() {
+        val missing = permissionRows.count { it.needsAction }
+        val expanded = permissionsExpanded || missing > 0
+        permissionsSummary.setHeadline(if (missing == 0) "All permissions" else "Permissions")
+        if (missing == 0) permissionsSummary.setSupporting("Granted", Theme.onSurfaceVariant)
+        else permissionsSummary.setSupporting("$missing need attention", Theme.error)
+        permissionsChevron.setIcon(if (expanded) "expand_less" else "expand_more")
+        permissionsChevron.setDescription(if (expanded) "Hide permissions" else "Show permissions")
+        permissionRows.forEach { it.syncVisibility(expanded) }
+    }
+
     private fun refreshPermissions(force: Boolean) {
         val now = SystemClock.uptimeMillis()
         if (!force && now - permissionsAt < 3_000L) return
         permissionsAt = now
         permissionRows.forEach { it.update(host.permission(it.permission)) }
+        renderPermissionsVisibility()
         readAlertAccess()
     }
 
@@ -605,7 +1054,7 @@ class MoreScreen(private val host: Host) : Screen {
     private fun openDiagnostics(animate: Boolean = true) {
         val page = diagnostics ?: Diagnostics().also {
             diagnostics = it
-            main.addView(it.gate, FrameLayout.LayoutParams(MATCH, MATCH))
+            rootFrame.addView(it.gate, FrameLayout.LayoutParams(MATCH, MATCH))
         }
         diagnosticsOpen = true
         val v = page.gate
@@ -613,7 +1062,7 @@ class MoreScreen(private val host: Host) : Screen {
         // The second tap of a double tap on the Diagnostics row must not start a test (W3).
         v.open(ClickGuard.WINDOW_MS)
         v.visibility = View.VISIBLE
-        if (animate && Motion.enabled() && main.isAttachedToWindow) {
+        if (animate && Motion.enabled() && rootFrame.isAttachedToWindow) {
             v.alpha = 0f
             v.translationX = ctx.dpf(48f)
             v.animate().alpha(1f).translationX(0f).setDuration(Motion.MEDIUM2).setInterpolator(Motion.emphasizedDecelerate).start()
@@ -638,6 +1087,7 @@ class MoreScreen(private val host: Host) : Screen {
     /** Keeps TalkBack off the list underneath while the sub-page covers it. */
     private fun setMainHidden(hidden: Boolean) {
         val mode = if (hidden) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        composeView.importantForAccessibility = mode
         bar.importantForAccessibility = mode
         main.page.importantForAccessibility = mode
     }
@@ -958,6 +1408,142 @@ class MoreScreen(private val host: Host) : Screen {
         }
     }
 
+    // ------------------------------------------------------------------ app icon
+
+    private fun currentIconVariant(): IconVariant {
+        val pm = ctx.packageManager
+        for (variant in IconVariant.entries) {
+            if (pm.getComponentEnabledSetting(ComponentName(ctx, variant.alias)) == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) {
+                return variant
+            }
+        }
+        return IconVariant.LIME
+    }
+
+    private fun selectIconVariant(target: IconVariant) {
+        val current = currentIconVariant()
+        if (target == current) {
+            dismissSheet()
+            return
+        }
+        val pm = ctx.packageManager
+        pm.setComponentEnabledSetting(
+            ComponentName(ctx, target.alias),
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            PackageManager.DONT_KILL_APP
+        )
+        for (variant in IconVariant.entries) {
+            if (variant != target) {
+                pm.setComponentEnabledSetting(
+                    ComponentName(ctx, variant.alias),
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+        }
+        iconRow.setSupporting(target.label)
+        main.haptic(HapticFeedbackConstants.CONFIRM)
+        dismissSheet()
+        host.showSnackbar("App icon set to ${target.label}")
+    }
+
+    private fun openIconPicker() {
+        val current = currentIconVariant()
+        val group = ListGroup(ctx)
+        for (variant in IconVariant.entries) {
+            val selected = variant == current
+            val preview = FrameLayout(ctx).apply {
+                background = GradientDrawable().apply {
+                    setColor(variant.bgColor)
+                    cornerRadius = ctx.dp(12).toFloat()
+                }
+                clipToOutline = true
+                outlineProvider = ViewOutlineProvider.BACKGROUND
+                val resId = ctx.resources.getIdentifier(variant.foreground, "drawable", ctx.packageName)
+                addView(ImageView(ctx).apply {
+                    if (resId != 0) setImageResource(resId)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    scaleX = 1.4f
+                    scaleY = 1.4f
+                }, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            }
+            val labels = ctx.column().apply {
+                addView(ctx.singleLine(variant.label, Typography.titleMedium, Theme.onSurface), ctx.params())
+                addView(ctx.singleLine(variant.subtitle, Typography.bodySmall, Theme.onSurfaceVariant), ctx.params())
+            }
+            val row = ctx.row().apply {
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = ctx.dp(68)
+                setPaddingRelative(ctx.dp(Spacing.L), ctx.dp(Spacing.M), ctx.dp(Spacing.L), ctx.dp(Spacing.M))
+                isClickable = true
+                isFocusable = true
+                foreground = android.graphics.drawable.RippleDrawable(
+                    android.content.res.ColorStateList.valueOf(Theme.primaryContainer),
+                    null,
+                    GradientDrawable().apply { setColor(0xFFFFFFFF.toInt()) }
+                )
+                addView(preview, LinearLayout.LayoutParams(ctx.dp(44), ctx.dp(44)).apply { marginEnd = ctx.dp(Spacing.L) })
+                addView(labels, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                if (selected) {
+                    addView(IconView(ctx, "check_circle", tint = Theme.primary), LinearLayout.LayoutParams(ctx.dp(24), ctx.dp(24)).apply {
+                        marginStart = ctx.dp(Spacing.M)
+                    })
+                }
+                setOnClickListener { selectIconVariant(variant) }
+            }
+            group.addView(row)
+        }
+        val done = ActionButton(ctx, "Done", ButtonVariant.TONAL, size = ButtonSize.MEDIUM) { dismissSheet() }
+        val content = ctx.column().apply {
+            addView(group, ctx.params())
+            addView(done, ctx.params(Spacing.XL))
+        }
+        present(content, "App icon")
+    }
+
+    // ------------------------------------------------------------------ transfer connection
+
+    private fun openTransferSheet() {
+        val hasScooter = host.savedScooters.isNotEmpty()
+        val exportItem = ListItem(
+            ctx,
+            "Export connection",
+            if (hasScooter) "Save scooter details and PIN to a JSON file" else "Add a scooter first",
+            "share",
+            IconView(ctx, "chevron_right")
+        ) {
+            dismissSheet()
+            host.exportScooters()
+        }.apply {
+            isEnabled = hasScooter
+            alpha = if (hasScooter) 1f else DISABLED_ALPHA
+        }
+        val importItem = ListItem(
+            ctx,
+            "Import connection",
+            "Load a JSON file and make it the active scooter",
+            "download",
+            IconView(ctx, "chevron_right")
+        ) {
+            dismissSheet()
+            host.importScooters()
+        }
+        val group = ListGroup(ctx).apply {
+            addView(exportItem)
+            addView(importItem)
+        }
+        val note = ctx.textView(
+            "Only one phone can connect to the scooter at a time. Disconnect on your old phone before connecting on a new one, and keep exported files private if they include a PIN.",
+            Typography.bodySmall,
+            Theme.onSurfaceVariant
+        ).apply { setPadding(ctx.dp(Spacing.S), 0, ctx.dp(Spacing.S), 0) }
+        val content = ctx.column().apply {
+            addView(group, ctx.params())
+            addView(note, ctx.params(Spacing.L))
+        }
+        present(content, "Export or import")
+    }
+
     // ------------------------------------------------------------------ sheets and fields
 
     /** Shows [content] in the open sheet (swapping its content) or in a new one. */
@@ -1188,6 +1774,11 @@ class MoreScreen(private val host: Host) : Screen {
         // M1: every permission wears the standard tonal circle; only the state text turns error-coloured.
         val item = ListItem(ctx, permission.label, null, permission.icon).apply { tooltipText = permissionTip(permission) }
         private var state: PermissionState? = null
+        val needsAction: Boolean get() = state != null && state != PermissionState.GRANTED && state != PermissionState.NOT_NEEDED
+
+        fun syncVisibility(expanded: Boolean) {
+            item.visible(expanded && state != PermissionState.NOT_NEEDED)
+        }
 
         private fun request() {
             item.haptic(HapticFeedbackConstants.CONFIRM)
@@ -1198,7 +1789,6 @@ class MoreScreen(private val host: Host) : Screen {
         fun update(next: PermissionState) {
             if (next == state) return
             state = next
-            item.visible(next != PermissionState.NOT_NEEDED)
             if (next == PermissionState.GRANTED) {
                 item.setTrailing(ok)
                 item.setSupporting(null)

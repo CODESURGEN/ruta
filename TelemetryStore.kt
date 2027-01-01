@@ -288,7 +288,27 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
         while (c.moveToNext()) add(RidePoint(c.getLong(0), c.getDouble(1), c.getDouble(2), c.getDouble(3), c.getDouble(4), c.getDouble(5)))
     } }
 
-    fun rideStats(sinceMs: Long = 0, scope: HistoryScope = HistoryScope.All): RideStats = RideMath.stats(rides(Int.MAX_VALUE, sinceMs, scope))
+    fun rideStats(sinceMs: Long = 0, scope: HistoryScope = HistoryScope.All): RideStats = readableDatabase.rawQuery(
+        "SELECT COUNT(*), TOTAL(distance_m), TOTAL(duration_s), TOTAL(moving_s), COALESCE(MAX(peak_kmh), 0.0), " +
+            "TOTAL(CASE WHEN soc_start IS NOT NULL AND soc_end IS NOT NULL THEN soc_start - soc_end ELSE 0.0 END), " +
+            "TOTAL(CASE WHEN soc_start IS NOT NULL AND soc_end IS NOT NULL THEN distance_m ELSE 0.0 END) " +
+            "FROM rides WHERE finished=1 AND started>=?${TelemetrySchema.and(scope)}",
+        TelemetrySchema.args(scope, sinceMs.toString())
+    ).use { c ->
+        if (!c.moveToFirst()) return@use RideStats(0, 0.0, 0L, 0L, 0.0, 0.0, 0.0, null)
+        val count = c.getInt(0)
+        val distance = c.getDouble(1)
+        val duration = c.getLong(2)
+        val moving = c.getLong(3)
+        val peak = c.getDouble(4)
+        val used = c.getDouble(5)
+        val meteredKm = c.getDouble(6) / 1000.0
+        RideStats(
+            count, distance, duration, moving, peak,
+            RideMath.averageKmh(distance, moving * 1000), used,
+            if (used >= RideMath.MIN_USED_PERCENT) meteredKm / used else null
+        )
+    }
 
     /**
      * Metres ridden in finished rides that started at or after [startMs] (e.g. local midnight for
@@ -330,7 +350,8 @@ class TelemetryStore(context: Context, name: String = NAME) : SQLiteOpenHelper(c
                 TelemetrySchema.where(scope)?.args?.toTypedArray()
             ).use { c -> buildList { while (c.moveToNext()) add(c.ride()) } }
             RangeModel.efficiency(rides, profile).also { if (efficiencyGeneration.get() == generation) learned[scope] = it }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            DiagLog.append("Range efficiency query failed: ${e.javaClass.simpleName}")
             RangeEfficiency.defaultFor(profile)
         }
     }

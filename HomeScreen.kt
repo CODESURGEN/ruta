@@ -1,6 +1,8 @@
 package dev.codesurgen.ruta
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Canvas
@@ -51,7 +53,22 @@ class HomeScreen(private val host: Host) : Screen {
     private val bar = TopAppBar(ctx)
     private val chip = ConnectionChip(ctx) { openScooterSheet() }
     private val scaffold = Scaffold(ctx, bar)
-    override val view: View = scaffold
+    private val uiState = androidx.compose.runtime.mutableStateOf(HomeUiState())
+    private var sweepCounter = 0
+    private val composeView = androidx.compose.ui.platform.ComposeView(ctx).apply {
+        layoutParams = android.view.ViewGroup.LayoutParams(MATCH, MATCH)
+        setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        setContent {
+            RutaTheme(
+                connected = RutaThemeState.connected,
+                brand = RutaThemeState.brand,
+                themeMode = RutaThemeState.mode
+            ) {
+                HomeScreenUi(uiState.value, homeCallbacks())
+            }
+        }
+    }
+    override val view: View = composeView
     private val page = scaffold.page
 
     // Call banner
@@ -61,6 +78,12 @@ class HomeScreen(private val host: Host) : Screen {
     private val callOnScooter = IconView(ctx, "electric_moped", filled = true, tint = Theme.onPrimaryContainer, iconSizeDp = Icons.SMALL, description = "On scooter display")
     private val callEnd = ctx.actionButton("Decline", ButtonVariant.DESTRUCTIVE, "call_end") { endCall() }
     private val callAnswer = ctx.actionButton("Answer", ButtonVariant.FILLED, "call") { answerCall() }
+
+    // Active navigation handoff
+    private val navGroup = ListGroup(ctx)
+    private val navItem = ListItem(ctx, "Navigating", null, "navigation", IconView(ctx, "chevron_right")) {
+        host.selectTab(Destination.NAVIGATE)
+    }
 
     // Hero
     private val cluster = InstrumentCluster(ctx)
@@ -175,6 +198,7 @@ class HomeScreen(private val host: Host) : Screen {
         bar.trailing.addView(chip, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginEnd = ctx.dp(Spacing.S) })
         bar.title = host.scooterName
         buildCall()
+        buildNav()
         buildHero()
         buildLive()
         buildParked()
@@ -209,6 +233,12 @@ class HomeScreen(private val host: Host) : Screen {
         callCard.addView(actions, ctx.params(Spacing.M))
         callCard.visibility = View.GONE
         page.add(callCard, Spacing.S)
+    }
+
+    private fun buildNav() {
+        navGroup.addView(navItem)
+        navGroup.visibility = View.GONE
+        page.add(navGroup, Spacing.S)
     }
 
     private fun buildHero() {
@@ -285,10 +315,20 @@ class HomeScreen(private val host: Host) : Screen {
 
     private fun buildState() {
         for (icon in listOf(ignitionIcon, lockIcon, immobilisedIcon)) stateRow.addView(icon, LinearLayout.LayoutParams(ctx.dp(Spacing.TOUCH), ctx.dp(Spacing.TOUCH)))
-        limitView.addView(IconView(ctx, "speed", tint = Theme.onSurfaceVariant, iconSizeDp = Icons.SMALL), LinearLayout.LayoutParams(ctx.dp(Icons.SMALL), ctx.dp(Icons.SMALL)))
+        immobilisedIcon.tint = Theme.onWarningContainer
+        immobilisedIcon.background = RoundedShapeDrawable(Theme.warningContainer, ctx.dpf(Shapes.FULL)).apply {
+            val i = ctx.dp(6)
+            setInsets(i, i, i, i)
+        }
+        limitView.addView(IconView(ctx, "speed", tint = Theme.onSecondaryContainer, iconSizeDp = Icons.SMALL), LinearLayout.LayoutParams(ctx.dp(Icons.SMALL), ctx.dp(Icons.SMALL)))
+        limitValue.tint(Theme.onSecondaryContainer)
         limitView.addView(limitValue, LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = ctx.dp(6) })
         limitView.minimumHeight = ctx.dp(Spacing.TOUCH)
         limitView.setPadding(ctx.dp(12), 0, ctx.dp(12), 0)
+        limitView.background = RoundedShapeDrawable(Theme.secondaryContainer, ctx.dpf(Shapes.CHIP)).apply {
+            val i = ctx.dp(8)
+            setInsets(0, i, 0, i)
+        }
         limitView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         for (i in 0 until limitView.childCount) limitView.getChildAt(i).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         tappable(limitView, Shapes.FULL) { explainSpeedLimit() }
@@ -346,7 +386,10 @@ class HomeScreen(private val host: Host) : Screen {
     }
 
     /** The cluster's ignition sweep (e.g. when onboarding lands on Home). */
-    fun ignitionSweep() = cluster.sweep()
+    fun ignitionSweep() {
+        sweepCounter++
+        cluster.sweep()
+    }
 
     // ------------------------------------------------------------------ render
 
@@ -356,8 +399,9 @@ class HomeScreen(private val host: Host) : Screen {
         val battery = host.battery
         val ride = host.ride
         if (ride.revision != loadedRevision || midnight(now) != dayStart) loadDay()
-        renderBar(link)
+        renderBar(link, battery, now)
         renderCall()
+        renderNav()
         renderHero(link, battery, ride)
         renderLive(ride)
         renderParked(link, ride, now)
@@ -371,15 +415,214 @@ class HomeScreen(private val host: Host) : Screen {
         // reconnect (e.g. a Bluetooth drop mid-ride), never while riding or moving.
         if (link.phase != LinkPhase.READY && link.reconnecting) sawReconnect = true
         if (link.phase == LinkPhase.READY && lastPhase != null && lastPhase != LinkPhase.READY &&
-            !sawReconnect && !ride.riding && !cluster.moving) cluster.sweep()
+            !sawReconnect && !ride.riding && !cluster.moving) {
+            sweepCounter++
+            cluster.sweep()
+        }
         if (link.phase == LinkPhase.READY || (link.phase == LinkPhase.IDLE && !link.reconnecting)) sawReconnect = false
         lastPhase = link.phase
+        syncComposeState(now, link, battery, ride)
     }
 
-    private fun renderBar(link: LinkStatus) {
+    private fun homeCallbacks(): HomeCallbacks = HomeCallbacks(
+        onDemoChip = { Demo.onChip?.invoke() },
+        onScooterSheet = { openScooterSheet() },
+        onAnswerCall = { answerCall() },
+        onEndCall = { endCall() },
+        onOpenNavigate = { host.selectTab(Destination.NAVIGATE) },
+        onExplainBattery = { explainBattery() },
+        onExplainPack1 = { explainPack(1) },
+        onExplainPack2 = { explainPack(2) },
+        onWarning = { onWarning() },
+        onExplainLive = { explainLive() },
+        onExplainParked = { explainParked() },
+        onWalkParked = { parked?.let { walkTo(it, composeView) } },
+        onExplainHealth = { explainHealth() },
+        onExplainTempOrOdo = { if (tempIsOdometer) explainOdometer() else explainTemperature() },
+        onExplainToday = { explainToday() },
+        onExplainFourth = { if (fourthIsEta == true) explainFullIn() else explainEfficiency() },
+        onExplainIgnition = { explainIgnition() },
+        onExplainLock = { explainLock() },
+        onExplainImmobilised = { explainImmobilised() },
+        onExplainSpeedLimit = { explainSpeedLimit() },
+        onMediaAction = { index -> onMedia(index) },
+        onOpenLastRide = { host.lastRide?.let { host.openRide(it.id) } },
+        onConnect = { onFab() },
+        onOpenChargers = { openChargersSheet() }
+    )
+
+    private fun syncComposeState(now: Long, link: LinkStatus, battery: BatterySnapshot, ride: RideState) {
+        val waiting = link.reconnecting && link.error != null
+        val idle = link.phase == LinkPhase.IDLE
+        val label = when {
+            waiting -> "Waiting"
+            link.phase == LinkPhase.CONNECTING -> if (link.reconnecting) "Reconnecting" else "Connecting"
+            link.phase == LinkPhase.READY && link.live -> "Live"
+            link.phase == LinkPhase.READY && link.silentSince > 0 -> "No data"
+            link.phase == LinkPhase.READY -> "Connected"
+            idle && link.error == BLUETOOTH_OFF -> "Bluetooth off"
+            else -> "Offline"
+        }
+        val fault = idle && link.error != null && link.error !in CALM_ERRORS
+        val attention = (link.phase == LinkPhase.READY && link.silentSince > 0) || fault || waiting
+
+        val navFrame = host.navPreview.frame?.takeIf { it.active && !host.navPreview.testRunning }
+        val navSummary = navFrame?.let { frame ->
+            val m = frame.distanceMeters.coerceAtLeast(0)
+            val dist = if (m < 1000) "$m m" else "${m / 1000}.${m % 1000 / 100} km"
+            val road = frame.roadText.trim().ifEmpty { "Navigating" }
+            val suffix = if (host.navPreview.display == NavDisplay.SHOWING) " · On scooter" else ""
+            HomeNavSummary(Icons.turnName(frame.turn), road, "Next turn in $dist$suffix")
+        }
+
+        val charging = ride.charging
+        val liveCard = when {
+            ride.riding -> {
+                val dist = Amounts.distance(ride.distanceM)
+                val dur = if (ride.durationS < 3600) Amount(Fmt.timer(ride.durationS)) else Amounts.duration(ride.durationS)
+                HomeLiveCard(
+                    isCharging = false,
+                    title = "Riding",
+                    gpsSearching = ride.gps != GpsStatus.FIX,
+                    statAValue = dist.value,
+                    statAUnit = dist.unit,
+                    statBValue = dur.value,
+                    statBUnit = dur.unit.ifEmpty { null },
+                    statCValue = ride.peakKmh.roundToInt().toString(),
+                    statCUnit = "km/h"
+                )
+            }
+            charging != null -> {
+                val targetTitle = if (Alerts.enabled(ctx, AlertKind.CHARGE_TARGET)) {
+                    val t = Alerts.chargeTarget(ctx)
+                    if (t < 100) "Charging · Target $t %" else "Charging · Target full"
+                } else "Charging"
+                val dur = Amounts.duration(charging.durationS)
+                val rateVal = if (charging.durationS >= RATE_AFTER_S) charging.percentPerHour.roundToInt().toString() else Amounts.NONE
+                val rateUnit = if (charging.durationS >= RATE_AFTER_S) "%/h" else null
+                HomeLiveCard(
+                    isCharging = true,
+                    title = targetTitle,
+                    gpsSearching = false,
+                    statAValue = charging.socEnd.roundToInt().toString(),
+                    statAUnit = "%",
+                    statBValue = dur.value,
+                    statBUnit = dur.unit.ifEmpty { null },
+                    statCValue = rateVal,
+                    statCUnit = rateUnit
+                )
+            }
+            else -> null
+        }
+
+        val parkedCard = parked?.let { spot ->
+            val street = parkedStreet
+            val ago = parkedAgo(spot.time, now)
+            val headline = street ?: "Parked"
+            val approx = if (spot.accuracyM >= 50.0) " · Approx." else ""
+            val supporting = (if (street != null) "Parked · $ago" else ago.removePrefix("at ").replaceFirstChar { it.uppercaseChar() }) + approx
+            HomeParkedCard(headline, supporting)
+        }
+
+        val totalSoc = totalCharge(battery)
+        val soh = healthOf(battery)
+        val tempVal = if (tempIsOdometer) {
+            host.odometerKm?.let { Amount(Fmt.decimal(it, 0), "km") }
+        } else {
+            temperatureOf(battery)?.let { Amount(Fmt.decimal(it), "°C") }
+        }
+        val todayAmt = if (todayShownM < 50) Amount("0", "km") else Amounts.distance(todayShownM)
+        val etaMin: Long? = etaMinutes(battery, ride)?.toLong()
+        val fourthAmt: Amount = when {
+            fourthIsEta == true && etaMin != null -> if (etaMin < 60L) Amount(etaMin.toString(), "min") else Amounts.duration(etaMin * 60L)
+            fourthIsEta == true -> Amount(Amounts.NONE)
+            else -> Amounts.efficiency(host.range?.kmPerPercent ?: efficiency?.kmPerPercent)
+        }
+        val lastRide = host.lastRide?.takeIf { !ride.riding }
+        val lastRideTitle = lastRide?.let { RideTitle.of(it) }
+        val lastRideSupp = lastRide?.let {
+            val whenDay = if (it.start >= midnight(now)) "Today" else if (it.start >= midnight(midnight(now) - 1)) "Yesterday" else Fmt.date(it.start)
+            "$whenDay · ${Amounts.distance(it.distanceM).text}"
+        }
+        val call = host.callState
+        val callDetailText = if (call.phase == CallPhase.IDLE) "" else {
+            val uptime = SystemClock.elapsedRealtime()
+            when {
+                call.phase == CallPhase.RINGING -> "Incoming call"
+                call.phase == CallPhase.ENDED -> if (call.connectedAt > 0) "Ended · ${Fmt.timer(call.durationS(uptime).toLong())}" else "Missed"
+                call.outgoing && call.connectedAt == 0L -> "Calling"
+                else -> Fmt.timer(call.durationS(uptime).toLong())
+            }
+        }
+        val moving = ride.riding && ride.speedKmh >= 1.5
+        val warningLabel = when (warningKind) {
+            Warning.LOCATION -> "Rides off"
+            Warning.GPS_OFF -> "GPS off"
+            Warning.NONE -> null
+        }
+
+        uiState.value = HomeUiState(
+            scooterName = host.scooterName,
+            subtitle = bar.subtitle?.toString(),
+            demoLabel = if (host.demoActive) Demo.scenario?.label else null,
+            linkPhase = link.phase,
+            connectionLabel = label,
+            connectionAttention = attention,
+            reconnecting = link.reconnecting,
+            sweepCounter = sweepCounter,
+            totalSoc = totalSoc,
+            pack1Soc = battery.pack1.soc,
+            pack2Soc = battery.pack2.soc,
+            packCount = caps.packCount,
+            rangeKm = host.range?.km,
+            rangeEstimated = host.range?.estimated ?: true,
+            speedKmh = ride.speedKmh,
+            moving = moving,
+            charging = charging != null,
+            batteryFresh = battery.fresh,
+            warningLabel = warningLabel,
+            callState = call.takeIf { it.phase != CallPhase.IDLE },
+            callOnScooter = host.callFeed == ClusterFeed.SHOWING,
+            callDetail = callDetailText,
+            navSummary = navSummary,
+            liveCard = liveCard,
+            parked = parkedCard,
+            healthText = soh?.roundToInt()?.toString() ?: Amounts.NONE,
+            tempLabel = if (tempIsOdometer) "Odometer" else "Battery temp",
+            tempIcon = if (tempIsOdometer) "speed" else "device_thermostat",
+            tempValue = tempVal?.value ?: Amounts.NONE,
+            tempUnit = tempVal?.unit?.ifEmpty { null },
+            todayValue = todayAmt.value,
+            todayUnit = todayAmt.unit.ifEmpty { null },
+            fourthLabel = if (fourthIsEta == true) "Full in" else "Efficiency",
+            fourthIcon = if (fourthIsEta == true) "timer" else "bolt",
+            fourthValue = fourthAmt.value,
+            fourthUnit = fourthAmt.unit.ifEmpty { null },
+            showHealth = caps.health,
+            showTemp = caps.temperature || caps.odometer,
+            vehicleState = host.vehicle,
+            showIgnition = caps.ignition,
+            showHandleLock = caps.handleLock,
+            showImmobilised = caps.immobilised,
+            showSpeedLimit = caps.speedLimit,
+            media = host.mediaState,
+            mediaOnScooter = host.musicFeed == ClusterFeed.SHOWING,
+            lastRideTitle = lastRideTitle,
+            lastRideSupporting = lastRideSupp,
+            hasActiveScooter = host.activeScooter != null
+        )
+    }
+
+    private fun renderBar(link: LinkStatus, battery: BatterySnapshot, now: Long) {
         bar.title = host.scooterName
         val ble = link.deviceName ?: host.activeScooter?.bleName
-        if (bar.subtitle?.toString() != ble) bar.subtitle = ble
+        val subtitle = if (link.phase != LinkPhase.READY && battery.hasData) {
+            val synced = "Synced ${parkedAgo(battery.updatedAt, now)}"
+            if (ble != null) "$ble · $synced" else synced
+        } else {
+            ble
+        }
+        if (bar.subtitle?.toString() != subtitle) bar.subtitle = subtitle
         val idle = link.phase == LinkPhase.IDLE
         // A retrying link that waits for the rider (iQube K10: charger + ignition) says why.
         val waiting = link.reconnecting && link.error != null
@@ -417,6 +660,20 @@ class HomeScreen(private val host: Host) : Screen {
         callEnd.visible(call.inCall)
         callEnd.text = if (call.phase == CallPhase.RINGING) "Decline" else "End"
         callAnswer.visible(call.phase == CallPhase.RINGING)
+    }
+
+    private fun renderNav() {
+        val preview = host.navPreview
+        val frame = preview.frame?.takeIf { it.active && !preview.testRunning }
+        navGroup.visible(frame != null)
+        if (frame == null) return
+        val m = frame.distanceMeters.coerceAtLeast(0)
+        val dist = if (m < 1000) "$m m" else "${m / 1000}.${m % 1000 / 100} km"
+        val road = frame.roadText.trim().ifEmpty { "Navigating" }
+        val suffix = if (preview.display == NavDisplay.SHOWING) " · On scooter" else ""
+        navItem.setIcon(Icons.turnName(frame.turn), filled = true)
+        navItem.setHeadline(road)
+        navItem.setSupporting("Next turn in $dist$suffix")
     }
 
     private fun renderHero(link: LinkStatus, battery: BatterySnapshot, ride: RideState) {
@@ -490,7 +747,13 @@ class HomeScreen(private val host: Host) : Screen {
             liveCard.contentDescription = "Riding: ${distance.text}, ${Fmt.duration(ride.durationS)}, top speed ${ride.peakKmh.roundToInt()} km/h. Details"
         } else if (charging != null) {
             liveIcon.setIcon("ev_station", filled = true); liveIcon.tint = Theme.charging
-            liveTitle.show("Charging")
+            val targetTitle = if (Alerts.enabled(ctx, AlertKind.CHARGE_TARGET)) {
+                val target = Alerts.chargeTarget(ctx)
+                if (target < 100) "Charging · Target $target %" else "Charging · Target full"
+            } else {
+                "Charging"
+            }
+            liveTitle.show(targetTitle)
             liveGps.visible(false)
             // Current charge only ("80" %); where it started is in the spoken text and the sheet.
             liveA.set("battery_charging_full", charging.socEnd.roundToInt().toString(), "%")
@@ -525,8 +788,9 @@ class HomeScreen(private val host: Host) : Screen {
         val street = parkedStreet
         val ago = parkedAgo(spot.time, now)
         val headline = street ?: "Parked"
+        val approx = if (spot.accuracyM >= 50.0) " · Approx." else ""
         // Alone (no street yet, or offline) the time is the line: sentence case, no leading "at".
-        val supporting = if (street != null) "Parked · $ago" else ago.removePrefix("at ").replaceFirstChar { it.uppercaseChar() }
+        val supporting = (if (street != null) "Parked · $ago" else ago.removePrefix("at ").replaceFirstChar { it.uppercaseChar() }) + approx
         val text = "$headline\n$supporting"
         if (text == parkedText) return
         parkedText = text
@@ -998,12 +1262,20 @@ class HomeScreen(private val host: Host) : Screen {
 
     /** Share (outlined) and Walk (filled), side by side across the sheet. */
     private fun parkedActions(spot: ParkedSpot): View = ctx.row().apply {
-        // "Share" fits beside "Walk" on narrow screens and large fonts; TalkBack hears the full action.
+        // "Share" and "Copy" fit beside "Walk"; TalkBack hears the full action.
         addView(ctx.outlinedButton("Share", "share") { shareSpot(spot) }.apply { contentDescription = "Share location" }, ctx.weighted())
+        addView(ctx.outlinedButton("Copy", "content_copy") { copySpot(spot) }.apply { contentDescription = "Copy coordinates" }, ctx.weighted(start = Spacing.S))
         lateinit var walk: ActionButton
         walk = ctx.filledButton("Walk", "directions") { explainSheet?.dismiss(); walkTo(spot, walk) }
         walk.contentDescription = "Walking directions to your scooter"
         addView(walk, ctx.weighted(start = Spacing.S))
+    }
+
+    private fun copySpot(spot: ParkedSpot) {
+        val clipboard = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("Scooter coordinates", RideMath.latLngText(spot.lat, spot.lng)))
+        parkedItem.haptic(HapticFeedbackConstants.CONFIRM)
+        host.showSnackbar("Coordinates copied")
     }
 
     /** Walking directions to [spot] in Google Maps (any browser when Maps is missing). */
@@ -1182,6 +1454,163 @@ class HomeScreen(private val host: Host) : Screen {
     private fun average(a: Double?, b: Double?): Double? = when {
         a != null && b != null -> (a + b) / 2
         else -> a ?: b
+    }
+
+    // ------------------------------------------------------------------ nearby chargers
+
+    private fun openChargersSheet() {
+        composeView.haptic(HapticFeedbackConstants.CLOCK_TICK)
+        sheet?.dismiss()
+
+        val demo = host.demoActive
+        val loc = chargerUserLocation()
+        val hasLoc = loc != null
+        val lat = loc?.first ?: DemoChargers.DEFAULT_LAT
+        val lng = loc?.second ?: DemoChargers.DEFAULT_LNG
+        val currentSoc = totalCharge(host.battery)
+        val kmPerPercent = efficiency?.kmPerPercent ?: host.range?.kmPerPercent ?: RangeModel.DEFAULT_KM_PER_PERCENT
+        val speedKmh = host.ride.speedKmh
+
+        var allStations: List<ChargerStation> = if (demo) DemoChargers.around(lat, lng) else emptyList()
+        val sheetState = androidx.compose.runtime.mutableStateOf(
+            ChargerSheetUiState(
+                filter = ChargerFilter.ALL,
+                loading = !demo && hasLoc,
+                hasLocation = hasLoc,
+                demoMode = demo,
+                currentSoc = currentSoc
+            )
+        )
+
+        fun applyFilter(filter: ChargerFilter, stations: List<ChargerStation>, error: String? = null, loading: Boolean = false) {
+            val ranked = ChargerPlanner.rank(stations, filter, lat, lng, currentSoc, kmPerPercent, speedKmh)
+            sheetState.value = ChargerSheetUiState(
+                filter = filter,
+                loading = loading,
+                hasLocation = hasLoc,
+                demoMode = demo,
+                currentSoc = currentSoc,
+                errorMessage = error,
+                estimates = ranked,
+                nearestFast = ChargerPlanner.nearestFast(ranked)
+            )
+        }
+
+        if (demo) {
+            applyFilter(ChargerFilter.ALL, allStations)
+        }
+
+        var fetchJob: Job? = null
+        fun loadChargers(forceRefresh: Boolean) {
+            if (demo || !hasLoc) return
+            fetchJob?.cancel()
+            applyFilter(sheetState.value.filter, allStations, error = null, loading = true)
+            fetchJob = scope.launch {
+                val res = ChargerFetcher.fetchNearby(lat, lng, forceRefresh = forceRefresh)
+                res.onSuccess { stations ->
+                    allStations = stations
+                    applyFilter(sheetState.value.filter, stations, error = null, loading = false)
+                }.onFailure { err ->
+                    applyFilter(
+                        sheetState.value.filter,
+                        allStations,
+                        error = err.message ?: "Check internet connection and try again.",
+                        loading = false
+                    )
+                }
+            }
+        }
+
+        if (!demo && hasLoc) {
+            loadChargers(forceRefresh = false)
+        }
+
+        val sheetCompose = androidx.compose.ui.platform.ComposeView(ctx).apply {
+            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                RutaTheme(
+                    connected = RutaThemeState.connected,
+                    brand = RutaThemeState.brand,
+                    themeMode = RutaThemeState.mode
+                ) {
+                    ChargerSheetUi(
+                        state = sheetState.value,
+                        onSelectFilter = { filter ->
+                            applyFilter(filter, allStations, error = sheetState.value.errorMessage, loading = sheetState.value.loading)
+                        },
+                        onNavigateTo = { station ->
+                            sheet?.dismiss()
+                            navigateToCharger(station)
+                        },
+                        onSearchInMaps = {
+                            sheet?.dismiss()
+                            searchChargersInMaps(lat, lng, sheetState.value.filter)
+                        },
+                        onRefresh = { loadChargers(forceRefresh = true) },
+                        onAllowLocation = {
+                            sheet?.dismiss()
+                            host.requestPermission(AppPermission.LOCATION)
+                        }
+                    )
+                }
+            }
+        }
+
+        sheet = host.showSheet(sheetCompose, "Nearby chargers")?.also { s ->
+            s.onDismiss = {
+                fetchJob?.cancel()
+                if (sheet === s) sheet = null
+            }
+        }
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun chargerUserLocation(): Pair<Double, Double>? {
+        val parked = Parking.spot(ctx)
+        if (host.permission(AppPermission.LOCATION) == PermissionState.GRANTED ||
+            host.permission(AppPermission.LOCATION) == PermissionState.PARTIAL
+        ) {
+            val lm = ctx.getSystemService(android.location.LocationManager::class.java)
+            if (lm != null) {
+                val gps = runCatching { lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) }.getOrNull()
+                val net = runCatching { lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) }.getOrNull()
+                val best = when {
+                    gps != null && net != null -> if (gps.time >= net.time) gps else net
+                    else -> gps ?: net
+                }
+                if (best != null) return best.latitude to best.longitude
+            }
+        }
+        return parked?.let { it.lat to it.lng }
+    }
+
+    private fun navigateToCharger(station: ChargerStation) {
+        composeView.haptic(HapticFeedbackConstants.CONFIRM)
+        val navIntent = Intent(Intent.ACTION_VIEW, ChargerFetcher.mapsNavigationUri(station.lat, station.lng))
+        try {
+            host.activity.startActivity(Intent(navIntent).setPackage(MAPS_PACKAGE))
+        } catch (_: ActivityNotFoundException) {
+            val webIntent = Intent(Intent.ACTION_VIEW, ChargerFetcher.mapsWebDirectionsUri(station.lat, station.lng))
+            try {
+                host.activity.startActivity(webIntent)
+            } catch (_: ActivityNotFoundException) {
+                host.showSnackbar("Google Maps isn't installed")
+            }
+        }
+    }
+
+    private fun searchChargersInMaps(lat: Double, lng: Double, filter: ChargerFilter) {
+        composeView.haptic(HapticFeedbackConstants.CONFIRM)
+        val intent = Intent(Intent.ACTION_VIEW, ChargerFetcher.mapsSearchUri(lat, lng, filter))
+        try {
+            host.activity.startActivity(Intent(intent).setPackage(MAPS_PACKAGE))
+        } catch (_: ActivityNotFoundException) {
+            try {
+                host.activity.startActivity(intent)
+            } catch (_: ActivityNotFoundException) {
+                host.showSnackbar("Google Maps isn't installed")
+            }
+        }
     }
 
     private companion object {

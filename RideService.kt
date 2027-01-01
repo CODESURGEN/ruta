@@ -78,9 +78,10 @@ class RideService : Service() {
 
     private fun goForeground() {
         val location = checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val bluetooth = Build.VERSION.SDK_INT < 31 || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
         val device = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         val notification = notification(content(RideLive.state))
-        if (location) {
+        if (location && bluetooth) {
             try {
                 startForeground(ID, notification, device or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
                 if (!hasLocationType) { hasLocationType = true; updateNotification() }
@@ -91,8 +92,18 @@ class RideService : Service() {
             }
         }
         hasLocationType = false
-        startForeground(ID, notification, device)
-        updateNotification()
+        if (!bluetooth) {
+            RideLive.say("Ride service stopped: Bluetooth permission is not granted.")
+            stopSelf()
+            return
+        }
+        try {
+            startForeground(ID, notification, device)
+            updateNotification()
+        } catch (e: Exception) {
+            RideLive.say("Ride service unavailable (${e.javaClass.simpleName}); keep Ruta open during this ride.")
+            stopSelf()
+        }
     }
 
     private fun updateNotification() {

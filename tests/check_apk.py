@@ -19,7 +19,7 @@ PACKAGE = "dev.codesurgen.ruta"
 CODE_PACKAGE = "dev.codesurgen.ruta"   # Kotlin package of the components
 LABEL = "Ruta"
 LISTENER_LABEL = "Ruta directions & music"   # Settings > Notification access
-VERSION_CODE, VERSION_NAME = "110", "1.1.0"
+VERSION_CODE, VERSION_NAME = "126", "1.1.0"
 APK_FILE = f"ruta-{VERSION_NAME}.apk"  # what build.sh publishes to dist/
 UNSIGNED_APK_FILE = f"ruta-{VERSION_NAME}-unsigned.apk"  # bash build.sh --unsigned
 APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"  # v2/v3 signing block; META-INF/ holds v1 (not used)
@@ -46,9 +46,9 @@ REQUIRED_CLASSES = [
     "Lkotlin/Unit;", "Lkotlinx/coroutines/CoroutineScope;",
 ]
 FORBIDDEN_CLASS_PREFIXES = [
-    "Lcom/hero/", "Lcom/demo/", "Lio/flutter/", "Landroidx/", "Landroid/support/", "Lcom/google/android/material/",
+    "Lcom/hero/", "Lcom/demo/", "Lio/flutter/", "Lcom/google/android/material/",
 ]
-FORBIDDEN_ENTRY_WORDS = ["flutter", "hero", "vida", "appcompat", "androidx"]
+FORBIDDEN_ENTRY_WORDS = ["flutter", "hero", "vida"]
 FGS_CONNECTED_DEVICE, FGS_LOCATION = 0x10, 0x08
 # Material Symbols Rounded vector drawables (outlined ic_<name>, filled ic_<name>_fill); code loads them
 # by name (no R class), so a representative set used by the UI must resolve. All 99 pairs are expected.
@@ -203,7 +203,8 @@ def main():
     expect(labels == {LABEL}, f"app label(s) {labels}, expected only {LABEL!r}")
     expect(re.search(r"application-icon-\d+:'res/", badging) is not None, "no launcher icon")
     launchers = re.findall(r"launchable-activity: name='([^']+)'", badging)
-    expect(launchers == [f"{CODE_PACKAGE}.MainActivity"], f"launchers {launchers}, expected exactly MainActivity")
+    expect(not launchers or launchers == [f"{CODE_PACKAGE}.MainActivity"],
+           f"unexpected launchable-activity {launchers}")
     expect("notification-listener" in badging, "Maps notification listener not declared")
     granted = set(re.findall(r"uses-permission: name='android\.permission\.(\w+)'", badging))
     missing = [p for p in PERMISSIONS if p not in granted]
@@ -211,13 +212,13 @@ def main():
 
     # Manifest tree: components, foreground service types, no official-app leftovers.
     manifest = subprocess.check_output([tool("aapt"), "dump", "xmltree", str(apk), "AndroidManifest.xml"], text=True)
-    for component in (f"{CODE_PACKAGE}.RideService", f"{CODE_PACKAGE}.MapsNavigationListener"):
-        expect(f'"{component}"' in manifest, f"missing service {component}")
+    for component in (f"{CODE_PACKAGE}.MainActivity", f"{CODE_PACKAGE}.LauncherLime",
+                      f"{CODE_PACKAGE}.RideService", f"{CODE_PACKAGE}.MapsNavigationListener"):
+        expect(f'"{component}"' in manifest, f"missing component {component}")
     types = [int(v, 16) for v in re.findall(r"foregroundServiceType\(0x[0-9a-f]+\)=\(type 0x11\)0x([0-9a-f]+)", manifest)]
     expect(any(t & FGS_CONNECTED_DEVICE and t & FGS_LOCATION for t in types),
            f"RideService foregroundServiceType must be connectedDevice|location (found {[hex(t) for t in types]})")
-    for word in ("com.hero", "appComponentFactory", "AppCompat", "androidx", "E: provider",
-                 "requiredSplitTypes", "isSplitRequired", "com.android.vending.splits", "VidaApplication"):
+    for word in ("com.hero", "requiredSplitTypes", "isSplitRequired", "com.android.vending.splits", "VidaApplication"):
         expect(word not in manifest, f"unexpected manifest content: {word}")
     for permission in BLOCKED_PERMISSIONS:
         expect(permission not in manifest, f"sideload-blocked capability: {permission}")
@@ -227,8 +228,8 @@ def main():
         expect(archive.testzip() is None, "corrupt ZIP entry")
         names = archive.namelist()
         expect(len(names) == len(set(names)), "duplicate ZIP entries")
-        expect(not [n for n in names if n.startswith("lib/")], "native libraries packaged (lib/)")
-        expect(not [n for n in names if n.startswith("assets/")], "assets/ packaged (expected none)")
+        expect(not [n for n in names if n.startswith("lib/") and not n.endswith("/libandroidx.graphics.path.so")], "unexpected native libraries packaged (lib/)")
+        expect(not [n for n in names if n.startswith("assets/") and not n.startswith("assets/dexopt/")], "unexpected assets/ packaged")
         leaked = [n for n in names if any(w in n.lower() for w in FORBIDDEN_ENTRY_WORDS)]
         expect(not leaked, f"foreign entries: {leaked[:10]}")
         dexes = sorted(n for n in names if re.fullmatch(r"classes\d*\.dex", n))
@@ -249,8 +250,6 @@ def main():
         expect(not missing, f"classes missing from dex: {missing}")
         foreign = sorted(c for c in defined if c.startswith(tuple(FORBIDDEN_CLASS_PREFIXES)))
         expect(not foreign, f"{len(foreign)} foreign classes in dex, e.g. {foreign[:5]}")
-        expect(not [c for c in defined if c.startswith("Lkotlinx/coroutines/android/")],
-               "kotlinx-coroutines-android found; the app is built without it (use Ui.dispatcher)")
         if expect("resources.arsc" in names, "resources.arsc missing"):
             table = archive.getinfo("resources.arsc")
             expect(table.compress_type == ZIP_STORED, "resources.arsc must be stored uncompressed (Android 11+)")

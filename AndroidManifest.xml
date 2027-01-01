@@ -42,7 +42,8 @@
          other regions) can block installs from a browser or file manager outright, and Android 13+
          marks such installs "restricted" so Notification access stays greyed out until App info ›
          ⋮ › Allow restricted settings. README › Install covers both; developers use `adb install -r`. -->
-    <application android:label="@string/app_name" android:allowBackup="false"
+    <application android:name="dev.codesurgen.ruta.RutaApp"
+        android:label="@string/app_name" android:allowBackup="false"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.Ruta" android:supportsRtl="true"
         android:hardwareAccelerated="true" android:usesCleartextTraffic="false"
@@ -53,12 +54,47 @@
 
         <activity android:name="dev.codesurgen.ruta.MainActivity" android:exported="true"
             android:launchMode="singleTop"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|fontWeightAdjustment|assetsPaths">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|keyboard|navigation|uiMode|density|fontScale|locale|layoutDirection|colorMode|fontWeightAdjustment|assetsPaths"/>
+
+        <activity-alias android:name="dev.codesurgen.ruta.LauncherLime"
+            android:targetActivity="dev.codesurgen.ruta.MainActivity"
+            android:enabled="true" android:exported="true"
+            android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity-alias android:name="dev.codesurgen.ruta.LauncherCobalt"
+            android:targetActivity="dev.codesurgen.ruta.MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher_cobalt" android:roundIcon="@mipmap/ic_launcher_cobalt_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias android:name="dev.codesurgen.ruta.LauncherAmber"
+            android:targetActivity="dev.codesurgen.ruta.MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher_amber" android:roundIcon="@mipmap/ic_launcher_amber_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias android:name="dev.codesurgen.ruta.LauncherMono"
+            android:targetActivity="dev.codesurgen.ruta.MainActivity"
+            android:enabled="false" android:exported="true"
+            android:icon="@mipmap/ic_launcher_mono" android:roundIcon="@mipmap/ic_launcher_mono_round">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
 
         <service android:name="dev.codesurgen.ruta.RideService" android:exported="false"
             android:label="@string/ride_service_label"

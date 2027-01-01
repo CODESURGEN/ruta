@@ -102,6 +102,9 @@ private const val REQUEST_PHONE = 44
 private const val REQUEST_ANSWER = 45
 private const val REQUEST_NOTIFICATIONS = 46
 private const val REQUEST_EXPORT = 71
+private const val REQUEST_EXPORT_SCOOTERS = 72
+private const val REQUEST_IMPORT_SCOOTERS = 73
+private const val REQUEST_PICK_CONTACT = 74
 
 private val LOCATION = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 private val PHONE_INFO = arrayOf(Manifest.permission.READ_PHONE_STATE, Manifest.permission.READ_CALL_LOG, Manifest.permission.READ_CONTACTS)
@@ -130,7 +133,7 @@ private val ANSWER = arrayOf(Manifest.permission.ANSWER_PHONE_CALLS)
  * real state and reconnects as on launch (or shows Welcome again when no scooter was added).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-class MainActivity : Activity(), Host {
+class MainActivity : androidx.activity.ComponentActivity(), Host {
     private val ui = Ui.scope()
     /** One storage thread keeps writes ordered. */
     private val io = Dispatchers.IO.limitedParallelism(1)
@@ -164,6 +167,7 @@ class MainActivity : Activity(), Host {
     private var visible = false
     private var renderPosted = false
     private val renderTask = Runnable { renderPosted = false; render() }
+    private var tickJob: Job? = null
     // The ride notification's Disconnect is a rider's disconnect: Bluetooth turning on again must not reconnect.
     private val stopHandle: () -> Unit = { userDisconnected = true; if (::current.isInitialized) current.disconnect() }
     /** The link dropped by itself and is being retried: the reconnect is quiet (no "Scooter connected"). */
@@ -178,6 +182,12 @@ class MainActivity : Activity(), Host {
         }
     }
     private var appliedConfig: Configuration? = null
+    private val crashMonitor by lazy {
+        CrashMonitor(this, speedProvider = { ride.speedKmh }, onCrashDetected = { Ui.post { onCrashDetected() } })
+    }
+    private var lastGeoCheckAt = 0L
+    private var crashJob: Job? = null
+    private var crashSheet: BottomSheet? = null
 
     // Rides and range efficiency (reloaded when the tracker saves something)
     private var lastRideCache: Ride? = null
@@ -285,9 +295,11 @@ class MainActivity : Activity(), Host {
     // ================================================================ lifecycle
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        RutaApp.installCrashHandler(this)
         super.onCreate(savedInstanceState)
         // Process-wide roles: re-read on recreation. Palette (wallpaper) changes arrive in onConfigurationChanged (assetsPaths) and rebuild the shell in place.
         if (Theme.initialized) Theme.reload(this) else Theme.init(this)
+        syncThemeState()
         DiagLog.init(this)
         Icons.onMissing = { DiagLog.append(it) }
         NavBridge.log = DiagLog::append
@@ -319,7 +331,6 @@ class MainActivity : Activity(), Host {
         })
         connection.navigationEnabled = prefs.getBoolean("nav_forward", true)
         current = adapter
-        NavBridge.addListener(navListener)
         PhoneBridge.addListener(phoneListener)
         PhoneBridge.addMessageListener(iqubeMessages)
         RideLive.addListener(rideListener)
@@ -348,21 +359,27 @@ class MainActivity : Activity(), Host {
         // A demo file left behind (Ruta was killed during a demo) is never shown as history: it goes.
         if (!Demo.active) ui.launch(io) { runCatching { TelemetryStore.deleteDemo(this@MainActivity) } }
         if (saved.isEmpty() && !Demo.active) showOnboarding(addOnly = false)
-        if (!Demo.active) ui.launch(io) { runCatching { telemetry.prune(System.currentTimeMillis()) } }
+        if (!Demo.active) ui.launch(io) {
+            runCatching { telemetry.prune(System.currentTimeMillis()) }
+                .onFailure { appendLog("History prune failed: ${it.javaClass.simpleName}") }
+        }
         loadRideData()
         loadLastKnown()
-        ui.launch { while (isActive) { tick(); delay(1_000) } }
+        ensureTicker()
     }
 
     override fun onStart() {
         super.onStart()
         visible = true
+        ensureTicker()
         // Bluetooth toggled from quick settings does not resume the activity.
         val filter = IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        // Protected system broadcast: exported is required on API 33+ so the system Bluetooth service can deliver it.
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(bluetoothReceiver, filter, Context.RECEIVER_EXPORTED)
         else registerReceiver(bluetoothReceiver, filter)
         // Now playing, calls and counts while Ruta is in front (the scooter link holds it while connected).
         PhoneBridge.start(this, this)
+        NavBridge.addListener(navListener)
         Alerts.inApp = alertSink
         foreground()?.let { (name, screen) -> screenCall(name, "show", Unit) { screen.onShow() } }
         render()
@@ -387,6 +404,10 @@ class MainActivity : Activity(), Host {
         visible = false
         if (Alerts.inApp === alertSink) Alerts.inApp = null
         runCatching { unregisterReceiver(bluetoothReceiver) }
+        if (!::current.isInitialized || (current.phase == LinkPhase.IDLE && !current.reconnecting)) {
+            NavBridge.removeListener(navListener)
+        }
+        pauseTickerIfIdle()
         foreground()?.let { (name, screen) -> screenCall(name, "hide", Unit) { screen.onHide() } }
         PhoneBridge.stop(this)
         super.onStop()
@@ -486,6 +507,8 @@ class MainActivity : Activity(), Host {
         iqube?.disconnect(showStatus = false)
         PhoneBridge.stop(iqubeOwner)
         if (::adapter.isInitialized) connection.close()
+        runCatching { crashMonitor.setActive(false) }
+        crashJob?.cancel()
         NavBridge.stop()
         handler.removeCallbacksAndMessages(null)
         ui.cancel()
@@ -956,7 +979,7 @@ class MainActivity : Activity(), Host {
     }
 
     @Suppress("OVERRIDE_DEPRECATION")
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (grantResults.isEmpty()) return // Dialog dismissed without an answer.
         val results = permissions.indices.associate { permissions[it] to (grantResults.getOrNull(it) == PackageManager.PERMISSION_GRANTED) }
@@ -1077,7 +1100,7 @@ class MainActivity : Activity(), Host {
         lastError = null
         current.connect(mac, pin = null)
         RideInputs.link(current.phase)
-        if (current.phase != LinkPhase.IDLE) startRideService()
+        if (current.phase != LinkPhase.IDLE) { ensureTicker(); startRideService() }
         else if (released) onEnded(linkLost = false) // Nothing replaced the released link: end as it would have.
     }
 
@@ -1386,6 +1409,8 @@ class MainActivity : Activity(), Host {
         // first; stopService could overtake it and make Android kill the app for a missing startForeground.
         try { startService(Intent(this, RideService::class.java).setAction(RideService.ACTION_STOP)) }
         catch (_: Exception) { stopService(Intent(this, RideService::class.java)) }
+        if (!visible) NavBridge.removeListener(navListener)
+        pauseTickerIfIdle()
         scheduleRender()
     }
 
@@ -1934,24 +1959,128 @@ class MainActivity : Activity(), Host {
         } catch (_: ActivityNotFoundException) { showSnackbar("No file picker on this phone") }
     }
 
+    @Suppress("DEPRECATION")
+    override fun exportScooters() {
+        if (demoBlocks()) return
+        if (saved.isEmpty()) { showSnackbar("No saved scooter to export"); return }
+        val name = "ruta-scooters-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".json"
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/json").putExtra(Intent.EXTRA_TITLE, name), REQUEST_EXPORT_SCOOTERS
+            )
+        } catch (_: ActivityNotFoundException) { showSnackbar("No file picker on this phone") }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun importScooters() {
+        if (demoBlocks()) return
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream")),
+                REQUEST_IMPORT_SCOOTERS
+            )
+        } catch (_: ActivityNotFoundException) { showSnackbar("No file picker on this phone") }
+    }
+
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQUEST_EXPORT || resultCode != RESULT_OK) return
+        if (resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        // Demo mode started or ended while the file picker was open: the file name no longer matches.
-        if (exportDemo != Demo.active) { showSnackbar("Export cancelled"); return }
-        val source = dataStore()
-        ui.launch {
-            try {
-                withContext(io) { source.exportCsv(contentResolver.openOutputStream(uri) ?: error("No output stream")) }
-                showSnackbar("Exported")
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (e: Exception) {
-                appendLog("CSV export failed: ${e.javaClass.simpleName}")
-                showSnackbar("Export failed", "Retry") { exportCsv() }
+        when (requestCode) {
+            REQUEST_EXPORT -> {
+                // Demo mode started or ended while the file picker was open: the file name no longer matches.
+                if (exportDemo != Demo.active) { showSnackbar("Export cancelled"); return }
+                val source = dataStore()
+                ui.launch {
+                    try {
+                        withContext(io) { source.exportCsv(contentResolver.openOutputStream(uri) ?: error("No output stream")) }
+                        showSnackbar("Exported")
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (e: Exception) {
+                        appendLog("CSV export failed: ${e.javaClass.simpleName}")
+                        showSnackbar("Export failed", "Retry") { exportCsv() }
+                    }
+                }
+            }
+            REQUEST_EXPORT_SCOOTERS -> {
+                ui.launch {
+                    try {
+                        val json = withContext(io) { Scooters.exportJson(this@MainActivity) }
+                        withContext(io) {
+                            (contentResolver.openOutputStream(uri) ?: error("No output stream")).bufferedWriter().use { it.write(json) }
+                        }
+                        showSnackbar("Scooter connection exported")
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (e: Exception) {
+                        appendLog("Scooter export failed: ${e.javaClass.simpleName}")
+                        showSnackbar("Export failed", "Retry") { exportScooters() }
+                    }
+                }
+            }
+            REQUEST_IMPORT_SCOOTERS -> {
+                ui.launch {
+                    try {
+                        val text = withContext(io) {
+                            (contentResolver.openInputStream(uri) ?: error("No input stream")).bufferedReader().use { it.readText() }
+                        }
+                        val result = withContext(io) { Scooters.importJson(this@MainActivity, text) }
+                        if ((current.phase != LinkPhase.IDLE || current.reconnecting) && dataMac?.equals(result.activeMac, ignoreCase = true) != true) {
+                            current.disconnect(showStatus = false)
+                        }
+                        if (dataMac?.equals(result.activeMac, ignoreCase = true) != true) {
+                            analytics.clear(); vehicleState = null; tcu = null; lastReadingAt = 0; dataMac = null
+                            prefs.edit().remove(DATA_MAC).apply()
+                        }
+                        reloadSaved()
+                        select(result.activeMac, connecting = false)
+                        val label = if (result.count == 1) "Imported ${result.activeName}" else "Imported ${result.count} scooters · ${result.activeName} active"
+                        showSnackbar(label, "Connect") { connect(result.activeMac) }
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (e: Exception) {
+                        appendLog("Scooter import failed: ${e.javaClass.simpleName}")
+                        showSnackbar("Couldn't import scooter file", "Retry") { importScooters() }
+                    }
+                }
+            }
+            REQUEST_PICK_CONTACT -> {
+                val cb = contactPickerCallback
+                contactPickerCallback = null
+                if (cb != null) {
+                    val number = runCatching {
+                        contentResolver.query(
+                            uri,
+                            arrayOf(android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER),
+                            null, null, null
+                        )?.use { c -> if (c.moveToFirst()) c.getString(0)?.trim() else null }
+                    }.getOrNull()
+                    if (!number.isNullOrBlank()) cb(number)
+                    else showSnackbar("Selected contact has no phone number")
+                }
             }
         }
+    }
+
+    private var contactPickerCallback: ((String) -> Unit)? = null
+
+    @Suppress("DEPRECATION")
+    override fun pickPhoneContact(onPicked: (String) -> Unit) {
+        contactPickerCallback = onPicked
+        val intent = Intent(Intent.ACTION_PICK, android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI)
+        try {
+            startActivityForResult(intent, REQUEST_PICK_CONTACT)
+        } catch (_: ActivityNotFoundException) {
+            contactPickerCallback = null
+            showSnackbar("No contacts app found")
+        }
+    }
+
+    override fun openSavingsSettings() {
+        selectTab(Destination.MORE)
+        Ui.post { (screens[Destination.MORE.ordinal] as? MoreScreen)?.openSavingsSheet() }
     }
 
     // ================================================================ demo mode (F-DEMO)
@@ -2438,10 +2567,37 @@ class MainActivity : Activity(), Host {
         handler.post(renderTask)
     }
 
+    private fun ensureTicker() {
+        if (tickJob?.isActive == true) return
+        tickJob = ui.launch { while (isActive) { tick(); delay(1_000) } }
+    }
+
+    private fun pauseTickerIfIdle() {
+        if (visible || Demo.active) return
+        if (::current.isInitialized && (current.phase != LinkPhase.IDLE || current.reconnecting)) return
+        tickJob?.cancel()
+        tickJob = null
+    }
+
     private fun tick() {
         // Ride tracking samples the link phase; feed it even while Ruta is in the background.
         RideInputs.link(current.phase)
         if (current.phase == LinkPhase.READY) RideInputs.range(scooterRangeKm())
+        val sosCfg = SafetyStore.loadSos(this)
+        crashMonitor.setActive(sosCfg.crashDetectionEnabled && ride.riding)
+        val nowMs = System.currentTimeMillis()
+        if (current.phase == LinkPhase.READY && hasLocation() && nowMs - lastGeoCheckAt >= 5_000L) {
+            lastGeoCheckAt = nowMs
+            val fix = lastKnownFix()
+            if (fix != null) {
+                val events = SafetyStore.evaluateGeofences(this, fix.first, fix.second)
+                for (ev in events) {
+                    val verb = if (ev.type == GeoEventType.ENTERED) "Entered" else "Left"
+                    showSnackbar("$verb geo-fence: ${ev.zone.name}")
+                    appendLog("Geo-fence: $verb ${ev.zone.name}")
+                }
+            }
+        }
         if (Demo.active) { Demo.update(); saveDemoCharge() }
         if (!visible) return
         render()
@@ -2450,11 +2606,118 @@ class MainActivity : Activity(), Host {
     private fun render() {
         // Stopped: no view work (and no spring frames) in the background; onStart renders again.
         if (!visible || !::current.isInitialized || !::root.isInitialized) return
+        syncThemeState()
         val now = System.currentTimeMillis()
         // A small dot on Navigate while a route is active and another tab is in front.
         val routing = if (Demo.active) Demo.live?.nav != null else NavBridge.cue != null
         nav.setBadge(Destination.NAVIGATE.ordinal, if (routing && tab != Destination.NAVIGATE) 0 else null)
         foreground()?.let { (name, screen) -> screenCall(name, "render", Unit) { screen.render(now) } }
+    }
+
+    override val themeMode: ThemeMode get() = ThemePrefs.get(this)
+
+    override fun setThemeMode(mode: ThemeMode) {
+        ThemePrefs.set(this, mode)
+        syncThemeState()
+        scheduleRender()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun lastKnownFix(): Pair<Double, Double>? {
+        if (!hasLocation()) return null
+        val lm = getSystemService(android.location.LocationManager::class.java) ?: return null
+        val gps = runCatching { lm.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER) }.getOrNull()
+        val net = runCatching { lm.getLastKnownLocation(android.location.LocationManager.NETWORK_PROVIDER) }.getOrNull()
+        val best = when {
+            gps != null && net != null -> if (gps.time >= net.time) gps else net
+            else -> gps ?: net
+        } ?: return null
+        return best.latitude to best.longitude
+    }
+
+    override val currentOdometerKm: Double? get() = odometerKm
+
+    override fun triggerSos() {
+        val fix = lastKnownFix() ?: Parking.spot(this)?.let { it.lat to it.lng }
+        val name = activeScooter?.nickname?.ifBlank { null } ?: activeScooter?.bleName
+        if (!SafetyStore.triggerSosSms(this, name, fix?.first, fix?.second)) {
+            showSnackbar("Couldn't open messaging or share app")
+        }
+    }
+
+    override fun openOfficialApp() {
+        if (!SafetyStore.openOfficialApp(this, activeScooter?.brand)) {
+            showSnackbar("Official scooter app not installed")
+        }
+    }
+
+    override fun addParkGuardZone(radiusM: Int) {
+        val fix = lastKnownFix() ?: Parking.spot(this)?.let { it.lat to it.lng }
+        if (fix == null) {
+            showSnackbar("Location unavailable — park or enable GPS first")
+            return
+        }
+        val zones = SafetyStore.loadZones(this).filterNot { it.id == "park_guard" } +
+            GeoZone(id = "park_guard", name = "Park Guard", lat = fix.first, lng = fix.second, radiusM = radiusM, enabled = true, alertOnEnter = false, alertOnExit = true)
+        SafetyStore.saveZones(this, zones)
+        showSnackbar("Park Guard geo-fence active ($radiusM m)")
+    }
+
+    private fun onCrashDetected() {
+        if (crashSheet?.isShowing == true) return
+        var seconds = 15
+        val countdownText = textView("Sending SOS in $seconds s", Typography.headlineSmall, Theme.error)
+        val cancelBtn = actionButton("I'm OK", ButtonVariant.FILLED) {
+            crashJob?.cancel()
+            crashSheet?.dismiss()
+            crashSheet = null
+        }
+        val sendNowBtn = actionButton("Send SOS now", ButtonVariant.DESTRUCTIVE) {
+            crashJob?.cancel()
+            crashSheet?.dismiss()
+            crashSheet = null
+            triggerSos()
+        }
+        val content = column().apply {
+            addView(textView("Possible fall or sudden impact detected.", Typography.bodyLarge, Theme.onSurface), params())
+            addView(countdownText, params(Spacing.M))
+            addView(cancelBtn, params(Spacing.L))
+            addView(sendNowBtn, params(Spacing.S))
+        }
+        crashSheet = showSheet(content, "Crash alert")?.apply {
+            onDismiss = { crashJob?.cancel(); if (crashSheet === this) crashSheet = null }
+        }
+        crashJob?.cancel()
+        crashJob = ui.launch {
+            while (seconds > 0) {
+                delay(1_000L)
+                seconds--
+                countdownText.text = "Sending SOS in $seconds s"
+            }
+            crashSheet?.dismiss()
+            crashSheet = null
+            triggerSos()
+        }
+    }
+
+    private fun syncThemeState() {
+        val mode = ThemePrefs.get(this)
+        val isDark = when (mode) {
+            ThemeMode.DARK -> true
+            ThemeMode.LIGHT -> false
+            ThemeMode.SYSTEM -> (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
+        val connected = (::current.isInitialized && current.phase == LinkPhase.READY) || (Demo.active && active != null)
+        val brand = if (connected) active?.brand else null
+        RutaThemeState.mode = mode
+        RutaThemeState.connected = connected
+        RutaThemeState.brand = brand
+        val spec = BrandThemeRegistry.resolve(connected, brand)
+        Theme.applyPalette(resolvePaletteForContext(this, spec, isDark), dynamic = Build.VERSION.SDK_INT >= 31)
+        if (Build.VERSION.SDK_INT >= 30 && window.peekDecorView() != null) {
+            val lightMask = android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            runCatching { window.insetsController?.setSystemBarsAppearance(if (isDark) 0 else lightMask, lightMask) }
+        }
     }
 
     private fun hideKeyboard() {

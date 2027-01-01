@@ -1,178 +1,122 @@
 # Ruta
 
-**A free, open-source Android companion for Hero Vida electric scooters.** Ruta shows live battery
-and range, records every ride, charts battery health, and puts Google Maps directions, music and
-calls on the scooter's own display. Everything stays on your phone: no account, no cloud, no ads.
+**A free, open-source Android companion for electric scooters.** Ruta shows live battery and range,
+records every ride, charts battery health, and puts Google Maps directions, music and calls on the
+scooter's own display. Everything stays on your phone: no account, no cloud, no ads.
 
 <p align="center">
-  <img src="docs/screenshots/home.png" alt="Home" width="32%">
-  <img src="docs/screenshots/navigate.png" alt="Navigate" width="32%">
-  <img src="docs/screenshots/rides.png" alt="Rides" width="32%">
-  <img src="docs/screenshots/ride-detail.png" alt="Ride detail" width="32%">
-  <img src="docs/screenshots/insights.png" alt="Insights" width="32%">
-  <img src="docs/screenshots/onboarding.png" alt="Onboarding" width="32%">
+  <img src="docs/screenshots/412x915/home.png" alt="Home cockpit screen showing 240-degree range arc, Front/Rear pack balance, metric tiles, and last ride in Ruta dark theme" width="24%">
+  <img src="docs/screenshots/412x915/navigate.png" alt="Navigate screen showing live turn preview, distance, road name, arrival facts, range check chip, and Open Maps action" width="24%">
+  <img src="docs/screenshots/412x915/rides.png" alt="Rides screen showing weekly summary and day-grouped ride rows with route thumbnails" width="24%">
+  <img src="docs/screenshots/412x915/ride-detail.png" alt="Ride detail screen showing dot-grid route map, Open in Maps and Share actions, and 2x3 metric tiles" width="24%">
+  <img src="docs/screenshots/412x915/insights.png" alt="Insights screen showing 24h/7d/30d segmented control, summary strip, battery hero chart, and health chart" width="24%">
+  <img src="docs/screenshots/412x915/more.png" alt="More screen showing My scooters, Riding switches, Data tools, and fixed Ruta About row" width="24%">
+  <img src="docs/screenshots/412x915/my-scooters.png" alt="My scooters and Appearance section showing brand badges, scooter transfer, and Dark/Light/System theme selector" width="24%">
+  <img src="docs/screenshots/412x915/welcome.png" alt="Welcome onboarding screen with fixed 72 dp Ruta badge, three value rows, privacy line, and Continue/Explore demo buttons" width="24%">
+</p>
+
+<details>
+<summary>Compact 360×800 dp dark set and light scheme contact sheet</summary>
+
+<p align="center">
+  <img src="docs/screenshots/360x800/home.png" alt="Home screen at 360x800 dp in dark theme" width="24%">
+  <img src="docs/screenshots/360x800/navigate.png" alt="Navigate screen at 360x800 dp in dark theme" width="24%">
+  <img src="docs/screenshots/360x800/rides.png" alt="Rides screen at 360x800 dp in dark theme" width="24%">
+  <img src="docs/screenshots/360x800/ride-detail.png" alt="Ride detail screen at 360x800 dp in dark theme" width="24%">
+  <img src="docs/screenshots/360x800/insights.png" alt="Insights screen at 360x800 dp in dark theme" width="24%">
+  <img src="docs/screenshots/360x800/more.png" alt="More screen at 360x800 dp in dark theme" width="24%">
+  <img src="docs/screenshots/360x800/my-scooters.png" alt="My scooters screen at 360x800 dp in dark theme" width="24%">
+  <img src="docs/screenshots/360x800/welcome.png" alt="Welcome screen at 360x800 dp in dark theme" width="24%">
 </p>
 
 <p align="center">
-  <a href="https://github.com/CODESURGEN/ruta/releases/latest"><b>Download the latest APK</b></a> ·
-  Android 11+ · about 2 MB · Apache-2.0
+  <img src="docs/screenshots/light-contact-sheet.png" alt="Light scheme contact sheet across all eight redesigned Ruta screens" width="100%">
+</p>
+
+</details>
+
+<p align="center">
+  <a href="https://github.com/umeshjha1998/ruta/raw/main/dist/ruta-1.1.0.apk"><b>Download the latest APK</b></a> ·
+  Android 11+ · Apache-2.0
 </p>
 
 ## Features
 
-- 🛵 **Live cluster.** Speed, front and rear pack charge, range, drive / standby / charging.
-- 🔋 **Battery you can read.** Health, temperature, efficiency (km per 1 %), "Full in" while charging.
-- 🧭 **Directions on the scooter.** Turn arrow, distance, road name and arrival from Google Maps.
-- ↪️ **Back-to-back turns.** "Then left" instead of the road name when Maps announces a second turn right after.
-- ⛽ **Range check.** "12 km spare", "Tight" or "Short by 4 km" for the route you are on.
-- 🎵 **Music.** Song, artist and volume on the display; handlebar buttons play, skip and change volume.
-- 📞 **Calls.** Caller name on the display; answer or reject from the handlebar; missed calls and messages.
-- 💬 **Show who messaged.** Optional (off by default): the sender's name on the music line when nothing is playing.
-- 🗺️ **Ride receipts.** Rides recorded with the phone's GPS: route map, start and end, distance, speeds, battery used.
-- 📈 **Insights.** 24 h / 7 d / 30 d charts for charge, range, temperature, health, pack balance and charging.
-- 📍 **Find my scooter.** Remembers where you parked; one tap for walking directions.
-- 🔔 **Alerts.** Charged to 80 / 90 / 100 %, charging stopped, not enough range for the route.
-- 🔐 **Saved scooters.** Several scooters, each with its own PIN, stored encrypted on the phone.
-- 🎨 **Material 3 Expressive.** Dynamic colour, big glanceable numbers, dark theme.
-- 🧪 **Demo mode.** Try every screen without a scooter.
-- 🧩 **TVS iQube (experimental preview).** Charge, range, odometer, ignition, handlebar buttons, and calls,
-  messages and music on the display. Off by default: turn on **More › Experimental › TVS iQube support**.
+- **Live cluster & telemetry.** Speed, front and rear pack charge, estimated range, drive / standby / charging state, odometer, battery temperature, health, and learned efficiency (km per 1 %), plus "Full in" while charging.
+- **Automatic connected-brand theming.** UI accent and surface roles automatically adapt to the connected scooter's brand metadata (`Hero VIDA`, `TVS iQube`, `Ola Electric`, `Ather Energy`, `Bajaj Chetak`, `Simple Energy`, `River Mobility`, `Ultraviolette`) and return to the neutral Ruta lime scheme when disconnected or unknown.
+- **Light and dark schemes.** Cockpit-calm dark theme by default, with a token-matched light theme and System option under **More › Appearance › Theme**.
+- **Directions on the scooter.** Turn arrow, distance, road name, arrival clock, and next-turn ("Then") preview from Google Maps, with a live **Range check** chip ("12 km spare", "Tight", or "Short by 4 km") and **Scooter display setup** / **Quick checks** sheets.
+- **Music, calls & handlebar controls.** Song, artist, and volume on the scooter display; caller name, missed calls, optional message sender display, and answering or media control from the handlebar.
+- **Rides & ride detail.** GPS-recorded trips with route thumbnails, day groups, dot-grid route map, start/end places, **Open in Maps**, text **Share**, **Delete** confirmation, and 2×3 stat tiles with interactive speed scrubbing.
+- **Insights & charging sessions.** 24 h / 7 d / 30 d segmented periods for battery, distance, estimated range, temperature, health (fixed 5% y-step), pack balance, and charging sessions.
+- **Saved scooters & transfer.** Manage multiple saved scooters under **More › My scooters** (connect, switch, rename, change encrypted PIN, forget, or export/import connection JSON).
+- **Parking & alerts.** Remember where you parked with one-tap walking directions, plus configurable alerts for range warning, charge target (80 / 90 / 100 %), and charging stopped.
+- **Demo mode & diagnostics.** Explore every screen without a scooter (`parked`, `riding`, `navigating`, `charging`, `call`, `music`), export all data to CSV, and inspect connection logs or run display/road/arrow tests in **More › Diagnostics**.
+
+## Brand-aware theming
+
+`BrandThemeRegistry` maps the active scooter's `Brand` metadata (never MAC addresses or PINs) to an accessible tonal palette across both dark and light schemes:
+
+- **Fallback / Disconnected / Unknown:** Ruta Lime (`#B7F36B`).
+- **Registered brands:** Hero VIDA (`#FF5722`), TVS iQube (`#2484C6`), Ola Electric (`#16AA51`), Ather Energy (`#56B33B`), Bajaj Chetak (`#47BCC8`), Simple Energy (`#FF3B30`), River Mobility (`#2B5B84`), and Ultraviolette (`#E62E2D`).
+- The Ruta cookie badge remains fixed at `#B7F36B` with `#0E1A12` ink; brand monograms appear only in **More › My scooters**.
 
 ## Works with
 
-- Hero Vida scooters with the Bluetooth telematics unit (TCU). Tested on a **VX2**.
-- **TVS iQube (experimental preview):** turn on **More › Experimental › TVS iQube support** first. Not yet
-  confirmed on a real scooter; directions are not sent yet. Reports from iQube riders are welcome.
-- Android 11 or newer with Bluetooth LE. Google Maps for directions.
-
-Other Vida models may work; please open an issue with what you see.
+- **Hero Vida** scooters with the Bluetooth telematics unit (TCU). Tested on a **VX2**.
+- **TVS iQube (experimental preview):** turn on **More › Experimental › TVS iQube support** first.
+- Android 11 or newer with Bluetooth LE. Google Maps for turn-by-turn directions.
 
 ## Install
 
-1. Open the [latest release](https://github.com/CODESURGEN/ruta/releases/latest) on your phone and
-   download `ruta-1.1.0.apk`.
-2. Open the file. When Android asks, allow your browser (or file manager) to
-   **install unknown apps**.
-3. **Play Protect.** Ruta is not on Google Play and reads notifications (for Maps directions and
-   music), so Play Protect may warn about it. If it offers **More details › Install anyway**, choose
-   that. In India (and some other regions) Play Protect's enhanced fraud protection can instead
-   **block** the install with no "Install anyway" option. Then:
-   1. Open the **Play Store** › your profile picture › **Play Protect** › **Settings** (gear icon).
-   2. Turn off **Scan apps with Play Protect**.
-   3. Open the APK again and install it.
-   4. Turn **Scan apps with Play Protect** back on.
+1. Download [`ruta-1.1.0.apk`](https://github.com/umeshjha1998/ruta/raw/main/dist/ruta-1.1.0.apk) on your phone (or check [releases](https://github.com/umeshjha1998/ruta/releases), or build locally with `bash build.sh --unsigned`).
+2. Open the file and allow your browser or file manager to **install unknown apps**.
+3. If Play Protect blocks sideloading, tap **More details › Install anyway** (or temporarily toggle **Scan apps with Play Protect** in Play Store settings during install, then re-enable it).
 
-   Developers can also install over USB with `adb install -r ruta-1.1.0.apk`.
+Updates install over the top and keep your history when signed with the same key.
 
-Official APKs are signed with the Ruta release key, certificate SHA-256:
-`CE:53:91:68:9D:03:E0:54:31:AE:4E:B1:A7:E7:82:7D:B1:2C:D3:CD:2C:3A:63:A5:11:76:7E:06:63:0E:BE:D3`
-(check with `apksigner verify --print-certs ruta-1.1.0.apk`).
+## First run & navigation setup
 
-Updates install over the top and keep your history. An APK signed with a different key (for
-example your own build) cannot update it.
-
-## First run
-
-1. Close the official Vida app (it holds the scooter's Bluetooth link).
+1. Close the official scooter app so it does not hold the Bluetooth link.
 2. Open Ruta › **Continue** › allow **Nearby devices** (Location and Notifications are optional).
-3. Pick your scooter from the list (names start with `HMC_`). Not listed? Use **Enter address**.
-4. Enter the scooter's **Bluetooth PIN**. You find it in the official Vida app: home screen ›
-   **USE PIN**, while Bluetooth is disconnected. Already paired in Android? No PIN needed.
-5. Ruta connects. From now on it reconnects by itself.
+3. Pick your scooter from the scan list (or use **Enter address**), enter the scooter's Bluetooth PIN if not already paired in Android, and connect.
+4. For turn-by-turn directions on the scooter display, enable the Navigation widget on the scooter (**Long-press toggle › Menu › Display › Widgets › Navigation › On**) and grant **Notification access** in **Navigate** (if greyed out on Android 13+, open **Settings › Apps › Ruta › ⋮ › Allow restricted settings**).
 
-**Notification access greyed out?** On Android 13 and newer, apps installed from a browser or file
-manager are "restricted": the **Ruta directions & music** switch under Notification access cannot
-be turned on until you open **Settings › Apps › Ruta › ⋮ (top right) › Allow restricted settings**.
-Then turn on Notification access again (Ruta's Navigate tab takes you there).
+## Privacy & permissions
 
-## Directions on the scooter display
+- **Offline & private:** No accounts, no analytics, no ads, no cloud, and no remote brand assets.
+- **On-device storage:** Scooter PINs are encrypted via Android Keystore and never logged; IMEI, VIN, and coordinates are never logged.
+- **Permissions:** Nearby devices (scooter link), Location (ride tracking, parking, distance countdown), Notifications (alerts and foreground ride service), Notification access (Maps directions and music), Phone & contacts (caller name and handlebar call actions). All optional except Nearby devices, manageable in **More › Permissions**.
 
-The display shows directions only while its Navigation widget is on:
+## Accessibility & reduced motion
 
-1. Long-press the toggle button on the handlebar.
-2. **Menu › Display**.
-3. **Widgets › Navigation**.
-4. Turn it on.
+- Every interactive target is at least 48×48 dp, list rows are at least 56 dp, and values use tabular numerals with smaller baseline-aligned units.
+- TalkBack announces value, unit, and state (for example, *"Range 61 kilometres, estimated"*).
+- When `Settings.Global.ANIMATOR_DURATION_SCALE` is `0`, all pulses, fades, and ignition sweeps stop and values appear immediately.
 
-Then start navigation in Google Maps (or from Ruta's **Navigate** tab). Ruta needs **Notification
-access** to read the Maps directions; it asks for it on the Navigate tab (greyed out: see
-**Notification access greyed out?** under First run).
+## Development
 
-## Demo mode
-
-No scooter nearby? Tap **Explore demo** on the Welcome screen, or **More › Diagnostics › Demo mode**.
-A **Demo** chip in the top bar switches scenario or exits:
-
-`parked` · `riding` · `navigating` · `charging` · `call` · `music`
-
-The demo never touches Bluetooth, posts no notifications and uses its own history, which is
-deleted when you exit. Your rides and scooters are left alone.
-
-## Privacy
-
-- 📱 All data (rides, battery history, saved scooters) stays in Ruta's private storage on your phone.
-- 🙅 No account, no analytics, no ads, no cloud.
-- 🌐 The only network use is Android's Geocoder, to turn ride start, end and parking points into
-  place names.
-- 🔑 Scooter PINs are encrypted with an Android Keystore key. PINs, the IMEI and the VIN are never logged.
-- 📤 Your data leaves the phone only when you export a CSV or share a diagnostics log yourself.
-  Logs contain the scooter's Bluetooth name and address; remove them before posting a log publicly.
-
-Permissions: Nearby devices (scooter link), Location (rides, parking, distance countdown),
-Notifications (alerts and the ride notification), Notification access (Maps directions and music),
-Phone and contacts (caller name, missed calls, answering from the handlebar). Everything except
-Nearby devices is optional and can be changed under **More › Permissions**.
-
-## Build from source
-
-No Gradle: `build.sh` runs kotlinc › d8 › aapt2 › zipalign › apksigner.
-
-Requirements: JDK 17+, Kotlin (`kotlinc` on `PATH`), Android SDK with `build-tools;36.0.0` and
-`platforms;android-36`, Python 3.
+Built with Gradle + Jetpack Compose (Material 3) and verified by `build.sh` and `test.sh`:
 
 ```sh
-bash test.sh                  # host tests on the JVM
-bash build.sh --compile-only  # compile only, no signing key needed
-bash build.sh                 # signed APK in dist/, checked by tests/check_apk.py
-bash build.sh --unsigned      # same APK without a signature (what F-Droid builds), no key needed
+bash test.sh                  # JVM host unit tests (including BrandThemeTest)
+bash build.sh --compile-only  # Kotlin/Compose compilation check
+bash build.sh                 # Signed release APK + icon & APK verification
+bash build.sh --unsigned      # Unsigned release APK
 ```
 
-A full build needs a signing key from `RUTA_KEYSTORE`, `RUTA_KEY_ALIAS`, `RUTA_KEYSTORE_PASS`
-(and `RUTA_KEY_PASS` if different), set in the environment or a git-ignored `local.env`. Forks
-set `RUTA_SIGNER_SHA256` to their own certificate's SHA-256. Details in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/DESIGN.md](docs/DESIGN.md), [docs/UIKIT.md](docs/UIKIT.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Docs
+## Licence & disclaimer
 
-- [docs/protocols/hero-vida.md](docs/protocols/hero-vida.md) — the Hero Vida Bluetooth protocol, as far as Ruta uses it
-- [docs/protocols/tvs-iqube.md](docs/protocols/tvs-iqube.md) — TVS iQube protocol spec (experimental, clean-room)
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — the multi-brand model: profiles, capabilities, adapters
-- [docs/DESIGN.md](docs/DESIGN.md) — design principles and screen spec
-- [docs/UIKIT.md](docs/UIKIT.md) — the in-app UI kit (framework views, Material 3 Expressive)
+[Apache License 2.0](LICENSE). Third-party notices are in [NOTICE](NOTICE) and in **More › About › Licences**.
 
-## Contributing
+Ruta is an independent project, **not affiliated with, endorsed by or supported by any scooter manufacturer**. Ruta uses only unencrypted Bluetooth channels and never touches encrypted command services.
 
-Bug reports, scooter logs (with identifiers removed) and pull requests are welcome. Start with
-[CONTRIBUTING.md](CONTRIBUTING.md).
+## Additional changes in this fork
 
-## Support the project
-
-If Ruta helps you, you can show some love via UPI: `repalamanideep54-1@okhdfcbank`
-
-## Licence
-
-[Apache License 2.0](LICENSE). Third-party notices are in [NOTICE](NOTICE) and in the app
-(**More › About › Licences**).
-
-TVS iQube protocol facts were first published by Muthu Kumar in
-[iqube-ble-app](https://github.com/Mkumar0802/iqube-ble-app); Ruta's implementation is independent
-and contains no code, text, tables or assets from that project (see [NOTICE](NOTICE)).
-
-## Disclaimer
-
-Ruta is an independent project, **not affiliated with, endorsed by or supported by Hero MotoCorp,
-Vida or TVS Motor Company**. "Hero", "Vida", "TVS", "iQube", "TVS Connect" and "SmartXonnect" are
-trademarks of their respective owners, used only to say which scooters Ruta works with. Ruta uses only
-the scooter's unencrypted Bluetooth channels and never touches its encrypted command service, but
-the scooter maker does not support it: use it at your own risk. Keep your eyes on the road; set
-up navigation and music before you ride.
+- **Jetpack Compose redesign ("Cockpit calm, brand aware"):** Migrated Home, Navigate, Rides, Ride detail, Insights, More, My scooters, Welcome, and Permissions to Jetpack Compose with Material 3 Expressive components while retaining 100% feature parity and keeping Bluetooth/protocol/storage/tracking layers unchanged.
+- **Automatic connected-brand theming:** Added `BrandThemeRegistry` supporting 8 scooter brands plus the Ruta lime fallback, automatically switching schemes on connect, scooter switch, and disconnect without restart.
+- **Light & dark design tokens:** Added accessible dark and light palettes (`ThemeMode`: Dark, Light, System) with contrast-verified roles and animated transitions that respect reduced motion.
+- **My scooters & onboarding polish:** Added local brand monogram badges in **More › My scooters**, scooter connection JSON export/import, launcher icon variants, and a calmer Welcome/Permissions flow.
+- **Refreshed documentation & screenshots:** Updated `README.md`, `docs/DESIGN.md`, `docs/UIKIT.md`, `index.html`, and `docs/screenshots/` for both `360×800` and `412×915` dp.

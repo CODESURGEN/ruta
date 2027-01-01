@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ruta — Cockpit Calm, Brand Aware (Compose Redesign Handoff)</title>
+  <style>
+    :root {
+      --bg: #0A100C;
+      --surface: #121A14;
+      --surface-high: #1B261D;
+      --outline: #2A3A2E;
+      --primary: #B7F36B;
+      --on-primary: #12240B;
+      --text: #F0F5EC;
+      --muted: #A7B5A8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Roboto, -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.5;
+    }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 32px 20px 64px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 16px; padding-bottom: 24px; border-bottom: 1px solid var(--outline);
+    }
+    .brand { display: flex; align-items: center; gap: 14px; }
+    .badge {
+      width: 48px; height: 48px; border-radius: 16px;
+      background: var(--primary); color: var(--on-primary);
+      display: flex; align-items: center; justify-content: center;
+      font-weight: 700; font-size: 20px;
+    }
+    h1 { margin: 0; font-size: 28px; }
+    .sub { color: var(--muted); font-size: 14px; margin-top: 2px; }
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: var(--surface-high); border: 1px solid var(--outline);
+      border-radius: 999px; padding: 6px 14px; font-size: 13px; color: var(--text);
+    }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; margin: 24px 0 16px; }
+    button {
+      background: var(--surface-high); color: var(--text); border: 1px solid var(--outline);
+      border-radius: 999px; padding: 10px 18px; font-size: 14px; font-weight: 500; cursor: pointer;
+    }
+    button.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 18px; margin-top: 16px;
+    }
+    .card {
+      background: var(--surface); border: 1px solid var(--outline);
+      border-radius: 20px; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .card img { width: 100%; border-radius: 14px; border: 1px solid var(--outline); display: block; }
+    .card h3 { margin: 0; font-size: 16px; }
+    .card p { margin: 0; font-size: 13px; color: var(--muted); }
+    .sheet {
+      margin-top: 24px; background: var(--surface); border: 1px solid var(--outline);
+      border-radius: 24px; padding: 20px;
+    }
+    .sheet img { width: 100%; border-radius: 14px; margin-top: 12px; display: block; }
+    .changes {
+      margin-top: 32px; background: var(--surface); border: 1px solid var(--outline);
+      border-radius: 24px; padding: 24px;
+    }
+    .changes h2 { margin-top: 0; font-size: 20px; }
+    .changes ul { margin: 0; padding-left: 20px; color: var(--muted); }
+    .changes li { margin-bottom: 8px; }
+    .changes strong { color: var(--text); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <div class="badge">R</div>
+        <div>
+          <h1>Ruta — Jetpack Compose Redesign</h1>
+          <div class="sub">Cockpit calm, brand aware · Active screenshot scheme: <strong>Ruta Dark (#B7F36B)</strong> &amp; <strong>Ruta Light (#336900)</strong></div>
+        </div>
+      </div>
+      <div class="pill">
+        <span style="width:10px;height:10px;border-radius:50%;background:#B7F36B;display:inline-block;"></span>
+        Active Brand: Ruta Fallback (8 scooter brands registered)
+      </div>
+    </header>
+
+    <div class="controls">
+      <button id="btn-412" class="active" onclick="setSize('412x915')">412 × 915 dp (Dark)</button>
+      <button id="btn-360" onclick="setSize('360x800')">360 × 800 dp (Dark)</button>
+    </div>
+
+    <div class="grid" id="gallery"></div>
+
+    <div class="sheet">
+      <h2 style="margin:0;font-size:20px;">Light Scheme Contact Sheet — Ruta Light (#336900)</h2>
+      <p class="sub">Token-matched light scheme across Home, Navigate, Rides, Ride detail, Insights, More, My scooters, and Welcome.</p>
+      <img src="docs/screenshots/light-contact-sheet.png" alt="Light scheme contact sheet for all eight Ruta screens">
+    </div>
+
+    <div class="changes">
+      <h2>What changed in this redesign</h2>
+      <ul>
+        <li><strong>Jetpack Compose + Material 3 Expressive:</strong> Migrated Home, Navigate, Rides, Ride detail, Insights, More, My scooters, Welcome, and Permissions to Compose while keeping Bluetooth, protocol, tracking, range, and storage unchanged.</li>
+        <li><strong>Automatic connected-brand theming:</strong> Added <code>BrandThemeRegistry</code> for Hero VIDA, TVS iQube, Ola Electric, Ather Energy, Bajaj Chetak, Simple Energy, River Mobility, and Ultraviolette, with automatic Ruta lime fallback when disconnected or unknown.</li>
+        <li><strong>Light &amp; Dark schemes:</strong> Added accessible Dark, Light, and System modes under <em>More › Appearance › Theme</em> with 220 ms animated transitions that snap immediately when animations are off.</li>
+        <li><strong>Feature parity retained:</strong> Preserved all existing actions, sheets, diagnostics, CSV export, scooter JSON transfer, launcher icon variants, and reduced-motion/TalkBack accessibility.</li>
+      </ul>
+    </div>
+  </div>
+
+  <script>
+    const SCREENS = [
+      { id: "home", title: "Home", desc: "240° range arc, F/R pack balance, 2×2 metric tiles, and last ride." },
+      { id: "navigate", title: "Navigate", desc: "Turn preview, distance, road name, arrival facts, range check, and Open Maps." },
+      { id: "rides", title: "Rides", desc: "Weekly summary and day-grouped ride rows with route thumbnails." },
+      { id: "ride-detail", title: "Ride detail", desc: "Dot-grid route map, Open in Maps / Share, and 2×3 stat tiles." },
+      { id: "insights", title: "Insights", desc: "24h / 7d / 30d segmented control, summary strip, battery hero, and health chart." },
+      { id: "more", title: "More", desc: "My scooters, Riding switches, Data tools, and fixed Ruta About row." },
+      { id: "my-scooters", title: "My scooters", desc: "Brand monogram badges, JSON transfer, icon picker, and Theme selector." },
+      { id: "welcome", title: "Welcome", desc: "Fixed 72 dp Ruta badge, 3 value rows, privacy line, and Continue / Explore demo." }
+    ];
+
+    function setSize(size) {
+      document.getElementById("btn-412").classList.toggle("active", size === "412x915");
+      document.getElementById("btn-360").classList.toggle("active", size === "360x800");
+      const grid = document.getElementById("gallery");
+      grid.innerHTML = SCREENS.map(s => `
+        <div class="card">
+          <img src="docs/screenshots/${size}/${s.id}.png" alt="${s.title} screen in Ruta Dark (${size} dp)">
+          <h3>${s.title}</h3>
+          <p>${s.desc}</p>
+        </div>
+      `).join("");
+    }
+    setSize("412x915");
+  </script>
+</body>
+</html>

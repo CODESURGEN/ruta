@@ -369,6 +369,7 @@ class OnboardingFlow(
                 else -> label = "Done"
             }
         }
+        actions?.visibility = if (step == OnboardingStep.WELCOME) View.GONE else View.VISIBLE
         primary.text = label
         primary.variant = variant
         primary.setIcon(icon)
@@ -917,29 +918,34 @@ class OnboardingFlow(
     }
 
     private inner class WelcomePage : Page("Ruta", CapsUi.welcomeLine(host.experimentalOn)) {
-        // B2: the same mark as the launcher icon (electric moped on the lime cookie badge).
-        private val mark = BrandMark(ctx, 96)
-
-        init {
-            // Balanced (2.2): mark, name and line are one centred block a little above the middle (free
-            // space 2 : 3 above : below); Continue and "Explore demo" are anchored at the bottom by the
-            // chrome. Taller than the screen (landscape, large text): the spacers collapse and it scrolls.
-            column.gravity = Gravity.CENTER_HORIZONTAL
-            title.applyStyle(Typography.displayMedium.emphasized)
-            title.gravity = Gravity.CENTER_HORIZONTAL
-            line.gravity = Gravity.CENTER_HORIZONTAL
-            column.addView(View(ctx), LinearLayout.LayoutParams(MATCH, 0, 2f))
-            column.addView(mark, LinearLayout.LayoutParams(ctx.dp(96), ctx.dp(96)).apply { gravity = Gravity.CENTER_HORIZONTAL })
-            header(Spacing.XL)
-            column.addView(View(ctx), LinearLayout.LayoutParams(MATCH, 0, 3f))
+        private val welcomeSubtitle = androidx.compose.runtime.mutableStateOf(CapsUi.welcomeLine(host.experimentalOn))
+        private val compose = androidx.compose.ui.platform.ComposeView(ctx).apply {
+            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                RutaTheme(
+                    connected = RutaThemeState.connected,
+                    brand = RutaThemeState.brand,
+                    themeMode = RutaThemeState.mode
+                ) {
+                    WelcomeStepUi(
+                        subtitle = welcomeSubtitle.value,
+                        onContinue = { haptic(HapticFeedbackConstants.CONFIRM); advance() },
+                        onExploreDemo = { exploreDemo() }
+                    )
+                }
+            }
         }
 
-        override fun enter(animate: Boolean) { mark.post { mark.settle() } } // Runs once attached.
+        init {
+            scroll.removeAllViews()
+            scroll.addView(compose, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+
+        override fun enter(animate: Boolean) {}
 
         /** The line names the brands once Experimental is on (also when the QA simulator starts while Welcome shows). */
         override fun refresh() {
-            val text = CapsUi.welcomeLine(host.experimentalOn)
-            if (line.text.toString() != text) setLine(text)
+            welcomeSubtitle.value = CapsUi.welcomeLine(host.experimentalOn)
         }
     }
 
@@ -949,16 +955,52 @@ class OnboardingFlow(
             PermissionRow(AppPermission.LOCATION, "Location", "Ride tracking", "Records rides with GPS and remembers where you park"),
             PermissionRow(AppPermission.NOTIFICATIONS, "Notifications", "Ride status and alerts", "The scooter link, range warnings and charge alerts")
         )
-        private val group = ListGroup(ctx)
-
-        init {
-            header()
-            rows.forEach { group.addView(it.item) }
-            column.addView(group, ctx.params(Spacing.XXL))
+        private val permState = androidx.compose.runtime.mutableStateOf<List<OnboardingPermissionUi>>(emptyList())
+        private val compose = androidx.compose.ui.platform.ComposeView(ctx).apply {
+            setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setContent {
+                RutaTheme(
+                    connected = RutaThemeState.connected,
+                    brand = RutaThemeState.brand,
+                    themeMode = RutaThemeState.mode
+                ) {
+                    PermissionsStepUi(
+                        items = permState.value,
+                        onRequest = { perm ->
+                            if (permissionState(perm) == PermissionState.BLOCKED) host.openAppSettings()
+                            else if (perm == AppPermission.BLUETOOTH) requestNearby()
+                            else host.requestPermission(perm)
+                        }
+                    )
+                }
+            }
         }
 
-        override fun enter(animate: Boolean) { refresh(); if (animate) stagger(rows.map { it.item }) }
-        override fun refresh() { rows.forEach { it.refresh() } }
+        init {
+            scroll.removeAllViews()
+            scroll.addView(compose, FrameLayout.LayoutParams(MATCH, WRAP))
+        }
+
+        override fun enter(animate: Boolean) { refresh() }
+        override fun refresh() {
+            rows.forEach { it.refresh() }
+            permState.value = listOf(
+                Triple(AppPermission.BLUETOOTH, "Nearby devices", "Required"),
+                Triple(AppPermission.LOCATION, "Location", "Ride tracking"),
+                Triple(AppPermission.NOTIFICATIONS, "Notifications", "Ride status and alerts")
+            ).map { (perm, title, sup) ->
+                val st = permissionState(perm)
+                val missing = st != PermissionState.GRANTED && st != PermissionState.NOT_NEEDED
+                OnboardingPermissionUi(
+                    permission = perm,
+                    title = title,
+                    supporting = sup,
+                    icon = perm.icon,
+                    isMissing = missing,
+                    isBlocked = st == PermissionState.BLOCKED
+                )
+            }
+        }
     }
 
     private inner class PermissionRow(private val permission: AppPermission, label: String, supporting: String, tip: String) {
@@ -1543,6 +1585,7 @@ private class SignalBarsView(context: Context) : View(context) {
     private val on = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.onSurfaceVariant }
     private val off = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Theme.outlineVariant }
     private val rect = RectF()
+    private val heights = floatArrayOf(dpf(5f), dpf(8.5f), dpf(12f), dpf(15.5f))
 
     var level: Int = -1
         set(value) {
@@ -1560,7 +1603,6 @@ private class SignalBarsView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val barW = dpf(3.5f); val gap = dpf(2.5f)
-        val heights = floatArrayOf(dpf(5f), dpf(8.5f), dpf(12f), dpf(15.5f))
         val total = barW * 4 + gap * 3
         var x = (width - total) / 2f
         val bottom = height / 2f + dpf(8f)

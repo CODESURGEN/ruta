@@ -223,6 +223,32 @@ object Theme {
         onWarningContainer = harmonize(0xFFFFDDB3.toInt(), primary)
     }
 
+    fun applyPalette(p: RutaPalette, dynamic: Boolean = false) {
+        isDynamic = dynamic
+        primary = p.primary; onPrimary = p.onPrimary
+        primaryContainer = p.primaryContainer; onPrimaryContainer = p.onPrimaryContainer
+        inversePrimary = p.inversePrimary
+        secondary = p.secondary; onSecondary = p.onSecondary
+        secondaryContainer = p.secondaryContainer; onSecondaryContainer = p.onSecondaryContainer
+        tertiary = p.tertiary; onTertiary = p.onTertiary
+        tertiaryContainer = p.tertiaryContainer; onTertiaryContainer = p.onTertiaryContainer
+        error = p.error; onError = p.onError
+        errorContainer = p.errorContainer; onErrorContainer = p.onErrorContainer
+        background = p.background; onBackground = p.onSurface
+        surface = p.surface; surfaceDim = p.background; surfaceBright = p.surfaceContainerHigh
+        surfaceContainerLowest = p.surfaceContainerLowest
+        surfaceContainerLow = p.surfaceContainerLow
+        surfaceContainer = p.surfaceContainer
+        surfaceContainerHigh = p.surfaceContainerHigh
+        surfaceContainerHighest = p.surfaceContainerHighest
+        surfaceVariant = p.surfaceContainerHigh
+        onSurface = p.onSurface; onSurfaceVariant = p.onSurfaceVariant
+        outline = p.outline; outlineVariant = p.outlineVariant
+        inverseSurface = p.inverseSurface; inverseOnSurface = p.inverseOnSurface
+        warning = p.warning; onWarning = p.onWarning
+        warningContainer = p.warningContainer; onWarningContainer = p.onWarningContainer
+    }
+
     /** Raw tonal palette value: [palette] 1..3 = accent1..3, 4..5 = neutral1..2; [shade] 0, 10, 50, 100 … 1000. */
     fun tone(palette: Int, shade: Int): Int {
         val index = when (shade) { 0 -> S0; 10 -> S10; 50 -> S50; else -> (shade / 100 + 2).coerceIn(S100, S1000) }
@@ -231,11 +257,11 @@ object Theme {
     }
 
 
-    /** Charge colour per DESIGN: < 20 % error, < 50 % tertiary, else primary; null = no data (outline). */
+    /** Charge colour per DESIGN: < 25 % error, 25–59 % tertiary, 60 %+ primary; null = no data (outline). */
     fun batteryColor(percent: Double?): Int = when {
         percent == null -> outline
-        percent < 20 -> batteryLow
-        percent < 50 -> batteryMid
+        percent < 25.0 -> batteryLow
+        percent < 60.0 -> batteryMid
         else -> batteryHigh
     }
 

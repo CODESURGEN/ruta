@@ -9,6 +9,8 @@ import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
 import java.security.KeyStore
 import java.util.concurrent.CopyOnWriteArrayList
 import javax.crypto.Cipher
@@ -231,6 +233,72 @@ object Scooters {
             log("Saved PIN could not be opened (${e.javaClass.simpleName}); pairing will ask for it")
             null
         }
+    }
+
+    data class ImportResult(val count: Int, val activeMac: String, val activeName: String)
+
+    /** Exports saved scooters (including decrypted PINs for device migration) as JSON. Never logs PINs. */
+    fun exportJson(context: Context): String {
+        val list = all(context)
+        val activeMac = active(context)?.mac
+        val array = JSONArray()
+        for (scooter in list) {
+            val obj = JSONObject()
+            obj.put("mac", scooter.mac)
+            obj.put("bleName", scooter.bleName)
+            obj.put("nickname", scooter.nickname)
+            obj.put("brand", scooter.brand.id)
+            scooter.model?.let { obj.put("model", it) }
+            if (BrandRegistry.of(scooter.brand).pairing is PairingMethod.Pin) {
+                pin(context, scooter.mac)?.let { obj.put("pin", it) }
+            }
+            array.put(obj)
+        }
+        val root = JSONObject()
+        root.put("format", "ruta-scooter-connection")
+        root.put("version", 1)
+        root.put("exportedAt", System.currentTimeMillis())
+        if (activeMac != null) root.put("activeMac", activeMac)
+        root.put("scooters", array)
+        log("Exported ${list.size} scooter(s)")
+        return root.toString(2)
+    }
+
+    /**
+     * Imports one or more scooter connections from [jsonText], seals any PINs in the local Keystore,
+     * and sets the imported active scooter as the single active connection.
+     */
+    fun importJson(context: Context, jsonText: String): ImportResult {
+        val root = JSONObject(jsonText.trim())
+        val rawList = ArrayList<JSONObject>()
+        val array = root.optJSONArray("scooters")
+        if (array != null) {
+            for (i in 0 until array.length()) {
+                array.optJSONObject(i)?.let { rawList.add(it) }
+            }
+        } else if (root.has("mac")) {
+            rawList.add(root)
+        }
+        val imported = ArrayList<SavedScooter>()
+        for (obj in rawList) {
+            val mac = PairingRules.normalizeMac(obj.optString("mac")) ?: continue
+            val bleName = obj.optString("bleName", "").trim()
+            val nickname = PairingRules.nickname(obj.optString("nickname", ""))
+            val brand = Brand.of(obj.optString("brand", "").ifBlank { null })
+            val model = obj.optString("model", "").trim().takeIf { it.isNotEmpty() }
+            val rawPin = obj.optString("pin", "").trim().takeIf { it.isNotEmpty() && PairingRules.isValidPin(it) }
+            val usesPin = BrandRegistry.of(brand).pairing is PairingMethod.Pin
+            val saved = SavedScooter(mac, bleName, nickname, hasPin = usesPin && rawPin != null, brand = brand, model = model)
+            if (save(context, saved, if (usesPin) rawPin else null)) {
+                imported.add(find(context, mac) ?: saved)
+            }
+        }
+        require(imported.isNotEmpty()) { "No valid scooter connection found in file" }
+        val requestedActive = PairingRules.normalizeMac(root.optString("activeMac"))
+        val chosen = imported.firstOrNull { it.mac == requestedActive } ?: imported.first()
+        setActive(context, chosen.mac)
+        log("Imported ${imported.size} scooter(s)")
+        return ImportResult(imported.size, chosen.mac, chosen.nickname)
     }
 
     /**

@@ -45,9 +45,12 @@ class InsightsScreen(private val host: Host) : Screen {
 
     private val ctx = host.context
     private val scope = Ui.scope()
+    private val uiState = androidx.compose.runtime.mutableStateOf(InsightsUiState())
+    private var composeDataVersion = 0
+    private var composeEmpty = false
+    private var composeThemeKey: Pair<Brand?, ThemeMode>? = null
     private val bar = TopAppBar(ctx, large = true).apply { title = "Insights" }
     private val scaffold = Scaffold(ctx, bar)
-    override val view: View = scaffold
     private val page: ScrollPage get() = scaffold.page
 
     private var range = lastRange ?: ChartRange.WEEK
@@ -56,11 +59,13 @@ class InsightsScreen(private val host: Host) : Screen {
     private var job: Job? = null
     private var loaded = false
     private var loadedAt = 0L
+    private var loadedDemo: Boolean? = null
     /** Revision of the last load started; RideLive fires every second, so compare with this. */
     private var requestedRevision = -1
     private var shown = false
     private var snapshot: Snapshot? = null
     private var sessions: List<ChargeSession> = emptyList()
+    private var sessionsKey: List<Any?>? = null
     private var allSessions = false
     private val listener: () -> Unit = { if (host.ride.revision != requestedRevision) load(Mode.SILENT) }
 
@@ -115,6 +120,29 @@ class InsightsScreen(private val host: Host) : Screen {
     }
     private val lineCharts = listOf(batteryChart, rangeChart, temperatureChart, healthChart, balanceChart)
     private val charts = listOf<TimeChart>(distanceChart) + lineCharts
+    private val composeView = androidx.compose.ui.platform.ComposeView(ctx).apply {
+        layoutParams = FrameLayout.LayoutParams(MATCH, MATCH)
+        setViewCompositionStrategy(androidx.compose.ui.platform.ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+        setContent {
+            RutaTheme(
+                connected = RutaThemeState.connected,
+                brand = RutaThemeState.brand,
+                themeMode = RutaThemeState.mode
+            ) {
+                InsightsScreenUi(
+                    state = uiState.value,
+                    callbacks = insightsCallbacks(),
+                    batteryChart = batteryChart,
+                    distanceChart = distanceChart,
+                    rangeChart = rangeChart,
+                    temperatureChart = temperatureChart,
+                    healthChart = healthChart,
+                    balanceChart = balanceChart
+                )
+            }
+        }
+    }
+    override val view: View = composeView
 
     private val ridingTime = InlineStat(ctx, "timer", "Time riding", tooltip = false)
     private val ridingTop = InlineStat(ctx, "speed", "Top speed", tooltip = false)
@@ -146,7 +174,12 @@ class InsightsScreen(private val host: Host) : Screen {
     override fun onShow() {
         shown = true
         RideLive.addListener(listener)
-        load(if (loaded) Mode.SILENT else Mode.FIRST)
+        val now = System.currentTimeMillis()
+        if (loaded && host.ride.revision == requestedRevision && loadedDemo == host.store.isDemo && now - loadedAt < REFRESH_MS) {
+            renderHeaders()
+        } else {
+            load(if (loaded) Mode.SILENT else Mode.FIRST)
+        }
     }
 
     override fun onHide() {
@@ -155,9 +188,143 @@ class InsightsScreen(private val host: Host) : Screen {
     }
 
     override fun render(now: Long) {
+        val themeKey = RutaThemeState.brand to RutaThemeState.mode
+        if (composeThemeKey != null && composeThemeKey != themeKey && snapshot != null) {
+            composeThemeKey = themeKey
+            show(snapshot!!, Mode.SILENT)
+            return
+        }
+        composeThemeKey = themeKey
         if (shown && loadedAt > 0 && now - loadedAt >= REFRESH_MS && job?.isActive != true) load(Mode.SILENT)
         renderHeaders()
         emptyConnect.visible(host.linkPhase == LinkPhase.IDLE)
+        syncComposeState()
+    }
+
+    private fun insightsCallbacks() = InsightsCallbacks(
+        onSelectRange = { idx ->
+            select(ChartRange.entries[idx])
+        },
+        onConnect = { host.connect() },
+        onExplainDistance = { explainSummary(sumDistance) },
+        onExplainRides = { explainSummary(sumRides) },
+        onExplainEfficiency = { explainEfficiency() },
+        onExplainCharges = { explainSummary(sumCharges) },
+        onExplainBattery = { explainBattery() },
+        onExplainDistanceChart = { explainDistance() },
+        onExplainRange = { explainRange() },
+        onExplainTemperature = { explainTemperature() },
+        onExplainHealth = { explainHealth() },
+        onExplainBalance = { explainBalance() },
+        onExplainSession = { session, live -> explainSession(session, live) },
+        onToggleAllSessions = {
+            allSessions = !allSessions
+            renderSessions()
+            syncComposeState()
+        },
+        onOpenSavingsSettings = { host.openSavingsSettings() },
+        onOpenRide = { rideId -> host.openRide(rideId) }
+    )
+
+    private fun syncComposeState() {
+        val s = snapshot
+        val caps = host.caps
+        val battery = host.battery
+        val stats = s?.stats
+        val distAmt = stats?.let { Amounts.distance(it.distanceM) }
+        val ridesAmt = stats?.let { Amounts.count(it.rides) }
+        val chargesAmt = s?.let { Amounts.count(it.sessions.size) }
+        val effAmt = s?.let { Amounts.efficiencyModel(efficiency(it)) }
+        val effNote = if (s != null && s.learnedFrom == 0) "est." else null
+
+        val batAmt = s?.let { currentCharge(it)?.let { c -> Amounts.percent(c) } }
+        val ridingTimeStr = if (stats != null && stats.rides > 0) Fmt.duration(stats.durationS) else Amounts.NONE
+        val ridingTopAmt = if (stats != null && stats.rides > 0) Amounts.speed(stats.peakKmh) else Amount(Amounts.NONE, "km/h")
+
+        val km = s?.let { currentRangeKm(it) }
+        val estimated = host.range?.estimated ?: true
+        val rangeAmt = km?.let { Amount(floor(it).toInt().toString(), "km") }
+        val tempAmt = s?.let { currentTemperature(it)?.let { t -> Amounts.temperature(t) } }
+        val healthAmt = s?.let { currentHealth(it)?.let { h -> Amounts.percent(h) } }
+        val imbalance = s?.let { battery.imbalance ?: it.balance.lastOrNull()?.avg?.let { b -> abs(b) } }
+        val balanceAmt = imbalance?.let { Amount("Δ" + Amounts.percent(it).value, "%") }
+
+        val liveStart = host.ride.charging?.start
+        val gained = sessions.sumOf { it.gained.coerceAtLeast(0.0) }
+        val visibleSessions = if (allSessions) sessions else sessions.take(SESSIONS_SHOWN)
+        val sessionRows = visibleSessions.map { session ->
+            val live = session.start == liveStart
+            val from = Amounts.percent(session.socStart).value
+            val to = Amounts.percent(session.socEnd).text
+            val duration = Fmt.duration(session.durationS)
+            val supporting = if (live) "Charging · $duration" else "${Fmt.date(session.start)}, ${Fmt.clock(ctx, session.start)} · $duration"
+            val rate = if (session.durationS >= 600) "${number(session.percentPerHour, 0)} %/h" else null
+            ChargeSessionRowUi(
+                session = session,
+                live = live,
+                title = "$from → $to",
+                supporting = supporting,
+                rateText = rate,
+                contentDesc = "Charged from $from to $to, $supporting" + (rate?.let { ", $it" } ?: "") + ". Details"
+            )
+        }
+
+        val savingsCfg = SafetyStore.loadSavings(ctx)
+        val totalSaved = s?.rides?.sumOf { SavingsMath.compute(it.distanceKm, it.batteryUsed, savingsCfg).saved } ?: 0.0
+        val totalElec = s?.rides?.sumOf { SavingsMath.compute(it.distanceKm, it.batteryUsed, savingsCfg).electricityCost } ?: 0.0
+        val savingsText = if (s != null && s.rides.isNotEmpty()) {
+            "Saved ${SavingsMath.formatInr(totalSaved)} vs petrol (Elec ${SavingsMath.formatInr(totalElec)})"
+        } else ""
+        val rideSavingsRows = s?.rides?.take(10)?.map { ride ->
+            val econ = SavingsMath.compute(ride.distanceKm, ride.batteryUsed, savingsCfg)
+            RideSavingsRowUi(
+                rideId = ride.id,
+                title = RideTitle.of(ride),
+                subtitle = "${Amounts.distance(ride.distanceM).text} · Elec ${SavingsMath.formatInr(econ.electricityCost)}",
+                savedText = "+${SavingsMath.formatInr(econ.saved)}"
+            )
+        } ?: emptyList()
+
+        uiState.value = InsightsUiState(
+            selectedRangeIndex = range.ordinal,
+            periodPhrase = range.phrase,
+            loading = !loaded,
+            empty = composeEmpty,
+            canConnect = host.linkPhase == LinkPhase.IDLE,
+            sumDistanceVal = distAmt?.value ?: Amounts.NONE,
+            sumDistanceUnit = distAmt?.unit?.ifEmpty { null } ?: "km",
+            sumRidesVal = ridesAmt?.value ?: Amounts.NONE,
+            sumChargesVal = chargesAmt?.value ?: Amounts.NONE,
+            sumEfficiencyVal = effAmt?.value ?: Amounts.NONE,
+            sumEfficiencyUnit = effAmt?.unit?.ifEmpty { null } ?: "km/%",
+            sumEfficiencyNote = effNote,
+            batteryVal = batAmt?.value ?: Amounts.NONE,
+            batteryUnit = batAmt?.unit?.ifEmpty { null } ?: "%",
+            ridingTimeText = ridingTimeStr,
+            ridingTopText = ridingTopAmt.value,
+            ridingTopUnit = ridingTopAmt.unit.ifEmpty { null },
+            rangeVal = rangeAmt?.value ?: Amounts.NONE,
+            rangeUnit = rangeAmt?.unit?.ifEmpty { null } ?: "km",
+            rangeNote = if (rangeAmt != null && estimated) "est." else null,
+            showTemperature = caps.temperature,
+            tempVal = tempAmt?.value ?: Amounts.NONE,
+            tempUnit = tempAmt?.unit?.ifEmpty { null } ?: "°C",
+            showHealth = caps.health,
+            healthVal = healthAmt?.value ?: Amounts.NONE,
+            healthUnit = healthAmt?.unit?.ifEmpty { null } ?: "%",
+            showBalance = caps.packCount > 1,
+            balanceVal = balanceAmt?.value ?: Amounts.NONE,
+            balanceUnit = balanceAmt?.unit?.ifEmpty { null } ?: "%",
+            sessionCountText = Amounts.count(sessions.size).text,
+            sessionAddedVal = Amounts.percent(gained).value,
+            sessionAddedUnit = "%",
+            sessions = sessionRows,
+            showSessionsToggle = sessions.size > SESSIONS_SHOWN,
+            allSessions = allSessions,
+            dataVersion = composeDataVersion,
+            savingsSummary = savingsText,
+            rideSavings = rideSavingsRows
+        )
     }
 
     override fun dispose() {
@@ -221,12 +388,14 @@ class InsightsScreen(private val host: Host) : Screen {
         val health: Map<Int, List<BucketPoint>>,
         val temperature: Map<Int, List<BucketPoint>>,
         val rides: List<Ride>,
+        val prevRides: List<Ride>,
         val sessions: List<ChargeSession>,
         val kmPerPercent: Double,
         /** Stored rides that taught the range model (≥ 3 km and ≥ 2 % used); 0 = still the default. */
         val learnedFrom: Int
     ) {
         val stats: RideStats by lazy { RideMath.stats(rides) }
+        val prevStats: RideStats by lazy { RideMath.stats(prevRides) }
         val balance: List<BucketPoint> by lazy {
             val two = charge[2].orEmpty().associateBy { it.time }
             charge[1].orEmpty().mapNotNull { one ->
@@ -239,8 +408,8 @@ class InsightsScreen(private val host: Host) : Screen {
     private fun query(store: TelemetryStore, wanted: ChartRange, now: Long, auto: Boolean): Snapshot {
         val range = if (auto) fittingRange(store, now) else wanted
         val since = now - range.spanMs
-        val allRides = store.rides(MAX_RIDES)
         val efficiency = store.efficiency() // The range model's own value and ride count (I3).
+        val window = store.rides(MAX_RIDES, since - range.spanMs)
         return Snapshot(
             range, since, now,
             charge = (0..2).associateWith { store.history(Metric.SOC, it, since, range.buckets, now) },
@@ -248,7 +417,8 @@ class InsightsScreen(private val host: Host) : Screen {
                 store.history(Metric.HEALTH, pack, since, range.buckets, now).filter { it.avg >= MIN_HEALTH }
             },
             temperature = store.temperatureTrend(since, range.buckets, now),
-            rides = allRides.filter { it.start >= since },
+            rides = window.filter { it.start >= since },
+            prevRides = window.filter { it.start < since },
             sessions = store.chargeSessions(MAX_SESSIONS, since),
             kmPerPercent = efficiency.kmPerPercent,
             learnedFrom = efficiency.rides
@@ -280,6 +450,7 @@ class InsightsScreen(private val host: Host) : Screen {
             loadedAt = now
             if (result == null) { if (mode != Mode.SILENT || !loaded) showError(); return@launch }
             loaded = true
+            loadedDemo = store.isDemo
             show(result, mode)
         }
     }
@@ -315,7 +486,17 @@ class InsightsScreen(private val host: Host) : Screen {
         // Distance per local hour (24 h) or day, by ride start.
         val slotMs = s.range.slotMs
         val slots = s.range.slots(s.now)
-        val bars = slots.map { slot -> ValueAt(slot, s.rides.filter { it.start >= slot && it.start < slot + slotMs }.sumOf { it.distanceKm }) }
+        val totals = DoubleArray(slots.size)
+        for (ride in s.rides) {
+            val t = ride.start
+            for (i in slots.indices) {
+                if (t >= slots[i] && t < slots[i] + slotMs) {
+                    totals[i] += ride.distanceKm
+                    break
+                }
+            }
+        }
+        val bars = slots.mapIndexed { i, slot -> ValueAt(slot, totals[i]) }
         distanceChart.axis = axis
         distanceChart.title = "Distance per ${if (s.range == ChartRange.DAY) "hour" else "day"}, $period"
         distanceChart.setData(bars, slots.first(), slots.last() + slotMs, slotMs, "No rides", "route")
@@ -359,12 +540,15 @@ class InsightsScreen(private val host: Host) : Screen {
         renderSessions()
         renderHeaders()
         showEmpty(s)
+        composeDataVersion++
+        syncComposeState()
     }
 
     /** No reading, ride or charge in the period: hide the summary, charts and sessions; the period buttons stay. */
     private fun showEmpty(s: Snapshot) {
         val empty = s.rides.isEmpty() && s.sessions.isEmpty() &&
             listOf(s.charge, s.health, s.temperature).all { metric -> metric.values.all { it.isEmpty() } }
+        composeEmpty = empty
         emptyTitle?.text = "Nothing recorded in ${s.range.phrase}"
         emptyConnect.visible(host.linkPhase == LinkPhase.IDLE)
         showCards(!empty) // Also after a switch to a scooter of another brand.
@@ -426,8 +610,18 @@ class InsightsScreen(private val host: Host) : Screen {
 
     // ---------------------------------------------------------------- tap explains (W2)
 
-    private fun explain(icon: String, title: String, amount: Amount?, meaning: String, rows: List<Pair<String, String>> = emptyList(), note: String? = null) {
+    private fun explain(
+        icon: String,
+        title: String,
+        amount: Amount?,
+        meaning: String,
+        rows: List<Pair<String, String>> = emptyList(),
+        note: String? = null,
+        historyLabel: String? = null,
+        onHistory: (() -> Unit)? = null
+    ) {
         host.explain(ExplainSheet(icon, title, amount?.value ?: Amounts.NONE, amount?.unit?.ifEmpty { null }, meaning, rows,
+            historyLabel = historyLabel, onHistory = onHistory,
             note = note.takeIf { amount != null && amount.value != Amounts.NONE }))
     }
 
@@ -441,15 +635,22 @@ class InsightsScreen(private val host: Host) : Screen {
         )
     }
 
-    private fun explainSummary(cell: SummaryStrip.Cell) {
+    private fun explainSummary(cell: SummaryStrip.Cell, jumpToRides: Boolean = false) {
         val s = snapshot ?: return
         val stats = s.stats
+        val prev = s.prevStats
         val period = s.range.phrase
         when (cell) {
             sumDistance -> explain("route", "Distance", Amounts.distance(stats.distanceM), "Distance ridden in $period, measured by the phone's GPS.",
-                rideRows(stats, includeDistance = false))
+                rideRows(stats, includeDistance = false) + listOfNotNull(
+                    if (prev.rides > 0) "Previous $period" to Amounts.distance(prev.distanceM).text else null
+                ),
+                historyLabel = if (jumpToRides) "View rides" else null,
+                onHistory = if (jumpToRides) { { host.selectTab(Destination.RIDES) } } else null)
             sumRides -> explain("electric_moped", "Rides", Amounts.count(stats.rides), "Trips recorded in $period while the scooter was connected.",
-                rideRows(stats, includeDistance = true))
+                rideRows(stats, includeDistance = true) + listOfNotNull(
+                    if (prev.rides > 0) "Previous $period" to Amounts.count(prev.rides).text else null
+                ))
             sumCharges -> {
                 val gained = s.sessions.sumOf { it.gained.coerceAtLeast(0.0) }
                 explain("ev_station", "Charges", Amounts.count(s.sessions.size), "Charging sessions recorded in $period while the scooter was connected.",
@@ -496,25 +697,36 @@ class InsightsScreen(private val host: Host) : Screen {
             ))
     }
 
-    private fun explainDistance() = explainSummary(sumDistance)
+    private fun explainDistance() = explainSummary(sumDistance, jumpToRides = true)
 
     private fun explainRange() {
         val s = snapshot ?: return
         val estimated = host.range?.estimated ?: true
         val k = efficiency(s)
+        val series = RangeModel.series(s.charge[0].orEmpty(), s.kmPerPercent)
+        val minMax = if (series.isNotEmpty()) {
+            val lo = floor(series.minOf { it.min }).toInt()
+            val hi = floor(series.maxOf { it.max }).toInt()
+            "Period min–max" to "$lo–$hi km"
+        } else null
         explain("near_me", "Range", currentRangeKm(s)?.let { Amount(floor(it).toInt().toString(), "km") },
             if (estimated) "Estimated distance left: charge × ${Fmt.decimal(k, 2)} km per 1 %." else "Distance left, as the scooter reports it.",
             listOfNotNull(
                 currentCharge(s)?.let { "Charge" to Amounts.percent(it).text },
-                "Efficiency" to "${Fmt.decimal(k, 2)} km/%" + if (s.learnedFrom == 0) " est." else ""
+                "Efficiency" to "${Fmt.decimal(k, 2)} km/%" + if (s.learnedFrom == 0) " est." else "",
+                minMax
             ), note = if (estimated) "est." else null)
     }
 
     private fun explainTemperature() {
         val s = snapshot ?: return
+        val pts = s.temperature[0].orEmpty().ifEmpty { s.temperature.values.flatten() }
+        val minMax = if (pts.isNotEmpty()) {
+            "Period min–max" to "${Amounts.temperature(pts.minOf { it.min }).text} – ${Amounts.temperature(pts.maxOf { it.max }).text}"
+        } else null
         explain("device_thermostat", "Temperature", currentTemperature(s)?.let { Amounts.temperature(it) },
             "Battery temperature reported by each pack.",
-            packRows({ it.temperatureC }, { Amounts.temperature(it).text }))
+            packRows({ it.temperatureC }, { Amounts.temperature(it).text }) + listOfNotNull(minMax))
     }
 
     private fun explainHealth() {
@@ -535,6 +747,10 @@ class InsightsScreen(private val host: Host) : Screen {
     // ---------------------------------------------------------------- charging sessions
 
     private fun renderSessions() {
+        val live = host.ride.charging?.start
+        val key = listOf(sessions.size, sessions.firstOrNull()?.start, sessions.firstOrNull()?.socEnd, sessions.firstOrNull()?.durationS, allSessions, live)
+        if (key == sessionsKey) return
+        sessionsKey = key
         sessionsGroup.removeAllViews()
         val gained = sessions.sumOf { it.gained.coerceAtLeast(0.0) }
         sessionsCount.set(Amounts.count(sessions.size))
@@ -546,7 +762,6 @@ class InsightsScreen(private val host: Host) : Screen {
             sessionsToggle.visible(false)
             return
         }
-        val live = host.ride.charging?.start
         val visible = if (allSessions) sessions else sessions.take(SESSIONS_SHOWN)
         visible.forEach { sessionsGroup.addView(sessionRow(it, it.start == live)) }
         sessionsToggle.visible(sessions.size > SESSIONS_SHOWN)
@@ -558,13 +773,34 @@ class InsightsScreen(private val host: Host) : Screen {
         val to = Amounts.percent(session.socEnd).text
         val duration = Fmt.duration(session.durationS)
         val supporting = if (live) "Charging · $duration" else "${Fmt.date(session.start)}, ${Fmt.clock(ctx, session.start)} · $duration"
-        val item = ListItem(ctx, "$from → $to", supporting, "ev_station")
+        val item = ListItem(ctx, "$from → $to", supporting, "ev_station") { explainSession(session, live) }
         if (live) { item.setIcon("bolt", filled = true); item.setLeadingTone(Tone.TERTIARY) }
         // A rate over a few minutes is noise.
         val rate = if (session.durationS >= 600) "${number(session.percentPerHour, 0)} %/h" else null
         item.setTrailingText(rate)
-        item.contentDescription = "Charged from $from to $to, $supporting" + (rate?.let { ", $it" } ?: "")
+        item.contentDescription = "Charged from $from to $to, $supporting" + (rate?.let { ", $it" } ?: "") + ". Details"
         return item
+    }
+
+    private fun explainSession(session: ChargeSession, live: Boolean) {
+        val gained = session.gained.coerceAtLeast(0.0)
+        val target = if (Alerts.enabled(ctx, AlertKind.CHARGE_TARGET)) Alerts.chargeTarget(ctx) else null
+        val rows = listOfNotNull(
+            "Range" to "${Amounts.percent(session.socStart).text} → ${Amounts.percent(session.socEnd).text}",
+            "Duration" to Fmt.duration(session.durationS),
+            "Started" to "${Fmt.date(session.start)}, ${Fmt.clock(ctx, session.start)}",
+            if (!live) "Ended" to Fmt.clock(ctx, session.end) else null,
+            if (session.durationS >= 600) "Average rate" to "${number(session.percentPerHour, 0)} %/h" else null,
+            target?.let { t -> "Alert target" to (if (session.socEnd >= t) "Reached ($t %)" else "$t %") }
+        )
+        explain(
+            icon = if (live) "bolt" else "ev_station",
+            title = if (live) "Charging now" else "Charging session",
+            amount = Amount("+${Amounts.percent(gained).value}", "%"),
+            meaning = if (live) "Ongoing charging session recorded while the scooter is connected."
+                else "Charging session recorded while the scooter was connected.",
+            rows = rows
+        )
     }
 
     // ---------------------------------------------------------------- chart card

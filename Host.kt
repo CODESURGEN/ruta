@@ -414,4 +414,34 @@ interface Host {
 
     /** Exports battery history, rides and charging sessions as one CSV (file picker). */
     fun exportCsv() {}
+
+    /** Exports saved scooter connections as JSON (file picker). */
+    fun exportScooters() {}
+
+    /** Imports scooter connections from JSON (file picker) and sets the imported scooter active. */
+    fun importScooters() {}
+
+    /** Current light/dark/system theme preference (independent of connected-brand accent). */
+    val themeMode: ThemeMode get() = ThemeMode.DARK
+
+    /** Persists and applies a new light/dark/system theme preference without altering brand selection. */
+    fun setThemeMode(mode: ThemeMode) {}
+
+    /** Opens SOS SMS/share with current scooter name and last known coordinates. */
+    fun triggerSos() {}
+
+    /** Opens the scooter manufacturer's official app for remote/encrypted actions. */
+    fun openOfficialApp() {}
+
+    /** Adds a temporary geo-fence around the current/parked location. */
+    fun addParkGuardZone(radiusM: Int) {}
+
+    /** Live odometer (km) when reported by the active scooter, or null. */
+    val currentOdometerKm: Double? get() = null
+
+    /** Opens the system phone-contact picker and returns the selected phone number. */
+    fun pickPhoneContact(onPicked: (String) -> Unit) {}
+
+    /** Opens Electricity & fuel savings configuration. */
+    fun openSavingsSettings() {}
 }
